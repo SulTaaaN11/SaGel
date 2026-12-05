@@ -17,8 +17,24 @@ export async function requireAdminPage(): Promise<void> {
   if (!(await isAdmin())) redirect('/');
 }
 
-/** لـ Route Handlers: يرجع Response 401 لو مش أدمن، وإلا null. */
-export async function requireAdminApi(): Promise<NextResponse | null> {
+/** التحقق من مطابقة Origin لطلبات التعديل (دفاع إضافي بجانب SameSite=Strict). */
+export function isSameOriginRequest(req: Request): boolean {
+  const origin = req.headers.get('origin');
+  if (!origin) return true;
+  const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host');
+  if (!host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
+  }
+}
+
+/** لـ Route Handlers: يرجع Response 401/403 لو غير مصرح، وإلا null. */
+export async function requireAdminApi(req?: Request): Promise<NextResponse | null> {
+  if (req && req.method !== 'GET' && req.method !== 'HEAD' && !isSameOriginRequest(req)) {
+    return NextResponse.json({ ok: false, message: 'مصدر الطلب غير مسموح به.' }, { status: 403 });
+  }
   if (await isAdmin()) return null;
-  return NextResponse.json({ ok: false, message: 'غير مصرّح.' }, { status: 401 });
+  return NextResponse.json({ ok: false, message: 'غير مصرّح بالوصول.' }, { status: 401 });
 }

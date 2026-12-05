@@ -1,11 +1,15 @@
-﻿'use client';
+'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import { IconCheck } from '@/components/Icons';
+import SmartSearchInput from '@/components/SmartSearchInput';
 import { useToast } from '@/components/ToastProvider';
 import { EmptyState, ErrorState, Skeleton, Spinner } from '@/components/ui';
 import type { MyScheduleRow } from '@/lib/database.types';
 import { KIND_LABEL, TIER_LABEL, cellKey } from '@/lib/schedule';
 import type { FreeTime } from '@/lib/schedule';
+import { buildSearchSuggestions, scoreTextMatch } from '@/lib/search';
+import type { SearchSuggestion } from '@/lib/search';
 import { buildBusyMap, enrollInSlot, quickEnroll, resolveEnrollment } from '@/lib/services';
 import type {
   Catalog,
@@ -42,37 +46,13 @@ function tierTitle(tier: Tier, kind: SlotKind): string {
   return TIER_LABEL[tier];
 }
 
-function bookedSummary(lecture: boolean, section: boolean): string {
-  if (lecture && section) return 'مسجلة بالكامل';
-  if (lecture) return 'المحاضرة مسجلة';
-  if (section) return 'السكشن مسجل';
-  return 'لم تسجل بعد';
-}
-
-function CheckIcon() {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M3.5 8.5l3 3 6-7" />
-    </svg>
-  );
-}
-
-const KINDS = ['lecture', 'section'] as const;
 const PREVIEW_COUNT = 4;
 
 export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenSchedule }: Props) {
   const { push } = useToast();
 
   const [subjectId, setSubjectId] = useState<number | null>(null);
+  const [subjectQuery, setSubjectQuery] = useState('');
   const [kind, setKind] = useState<SlotKind>('lecture');
   const [free, setFree] = useState<Set<string>>(() => new Set());
   const [plan, setPlan] = useState<EnrollmentPlan | null>(null);
@@ -87,12 +67,28 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
   const freeList = useMemo<FreeTime[]>(() => Array.from(free).map(parseCell), [free]);
   const busy = useMemo(() => buildBusyMap(schedule), [schedule]);
 
+  const subjectSuggestions = useMemo(
+    () => buildSearchSuggestions(subjectQuery, catalog, [], { includeRooms: false, includeStaff: false, limit: 6 }),
+    [subjectQuery, catalog],
+  );
+
+  const visibleSubjects = useMemo(() => {
+    const trimmed = subjectQuery.trim();
+    if (!trimmed) return catalog.subjects;
+    return catalog.subjects
+      .map((s) => ({ subject: s, score: scoreTextMatch(trimmed, s.name) }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.subject);
+  }, [catalog.subjects, subjectQuery]);
+
   const subject = catalog.subjects.find((s) => s.id === subjectId) ?? null;
   const enrolledRow = subject
     ? (schedule.find((r) => r.subject_name === subject.name && r.kind === kind) ?? null)
     : null;
   const enrolledId = enrolledRow?.enrollment_id ?? null;
 
+  // تحميل الاقتراحات عند تغيير المادة أو النوع أو أوقات الفراغ (مع تأخير بسيط)
   useEffect(() => {
     if (subjectId === null || enrolledId !== null) {
       setPlan(null);
@@ -121,9 +117,21 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
     };
   }, [db, subjectId, kind, freeList, enrolledId, reload]);
 
-  function choose(id: number, nextKind: SlotKind) {
+  function pickSubject(id: number) {
     setSubjectId(id);
-    setKind(nextKind);
+    setFailure(null);
+    setExpanded({});
+  }
+
+  function onSelectSubjectSuggestion(item: SearchSuggestion) {
+    if (item.subjectId !== undefined) {
+      pickSubject(item.subjectId);
+      setSubjectQuery('');
+    }
+  }
+
+  function pickKind(next: SlotKind) {
+    setKind(next);
     setFailure(null);
     setExpanded({});
   }
@@ -137,15 +145,15 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
     if (out.ok) {
       push({
         tone: 'success',
-        title: 'تم التسكين',
-        text: subject ? `${subject.name}  ${KIND_LABEL[kind]}` : undefined,
+        title: 'تم تأكيد التسكين',
+        text: subject ? `${subject.name} · ${KIND_LABEL[kind]}` : undefined,
       });
       setFailure(null);
       await onChanged();
     } else {
       push({
         tone: out.code === 'NETWORK' || out.code === 'NOT_SIGNED_IN' ? 'error' : 'warn',
-        title: 'ما قدرناش نسكّنك',
+        title: 'تعذّر إتمام التسكين',
         text: out.message,
       });
       setFailure({ message: out.message, resolution: out.resolution });
@@ -187,128 +195,123 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
   }
 
   const shownResolution = failure?.resolution ?? (autoResolution && autoResolution.kind !== 'ok' ? autoResolution : null);
-
   const nonAvailable = plan ? plan.rows.filter((r) => r.status !== 'available') : [];
 
   return (
     <div>
+      {/* 1) المادة والنوع */}
       <section className="panel" aria-labelledby="pick-title">
-        <h2 id="pick-title" className="panel-title">
-          1. اختار المادة
-        </h2>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 id="pick-title" className="panel-title !mb-0">
+            <span className="tabular-nums">1.</span> اختيار المادة والنوع
+          </h2>
+          {catalog.subjects.length > 0 ? (
+            <div className="w-full sm:w-72">
+              <SmartSearchInput
+                value={subjectQuery}
+                onChange={setSubjectQuery}
+                suggestions={subjectSuggestions}
+                onSelectSuggestion={onSelectSubjectSuggestion}
+                placeholder="بحث سريع في المواد..."
+                ariaLabel="بحث ذكي في المواد"
+              />
+            </div>
+          ) : null}
+        </div>
+
         {catalog.subjects.length === 0 ? (
-          <EmptyState title="مفيش مواد مضافة" hint="شغّل schema.sql ثم seed.sql في Supabase." />
+          <EmptyState title="لا توجد مواد مضافة حالياً" hint="يرجى إضافة المواد في قاعدة البيانات." />
+        ) : visibleSubjects.length === 0 ? (
+          <EmptyState
+            title="لا توجد مادة مطابقة للبحث"
+            action={
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setSubjectQuery('')}>
+                عرض كل المواد
+              </button>
+            }
+          />
         ) : (
-          <div className="course-grid">
-            {catalog.subjects.map((s) => {
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {visibleSubjects.map((s) => {
               const lecture = schedule.some((r) => r.subject_name === s.name && r.kind === 'lecture');
               const section = schedule.some((r) => r.subject_name === s.name && r.kind === 'section');
-              const selected = subjectId === s.id;
-              const isBooked = (k: (typeof KINDS)[number]) => (k === 'lecture' ? lecture : section);
               return (
-                <div
+                <button
                   key={s.id}
-                  className="course"
-                  data-selected={selected}
-                  data-booked={lecture || section}
+                  type="button"
+                  className="choice"
+                  aria-pressed={subjectId === s.id}
+                  onClick={() => pickSubject(s.id)}
                 >
-                  <button
-                    type="button"
-                    className="course-main"
-                    aria-pressed={selected}
-                    onClick={() => choose(s.id, kind)}
-                  >
-                    <span className="course-name">{s.name}</span>
-                    <span className="course-meta">{bookedSummary(lecture, section)}</span>
-                  </button>
-                  <div className="course-kinds" role="group" aria-label={`نوع الميعاد لمادة ${s.name}`}>
-                    {KINDS.map((k) => (
-                      <button
-                        key={k}
-                        type="button"
-                        className="kind"
-                        aria-pressed={selected && kind === k}
-                        data-booked={isBooked(k)}
-                        onClick={() => choose(s.id, k)}
-                      >
-                        {KIND_LABEL[k]}
-                        {isBooked(k) ? (
-                          <>
-                            <CheckIcon />
-                            <span className="sr-only">{k === 'lecture' ? 'مسجلة' : 'مسجل'}</span>
-                          </>
-                        ) : null}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                  <span className="font-semibold">{s.name}</span>
+                  <span className="flex items-center gap-1.5 text-xs">
+                    {lecture ? (
+                      <span className="kind-pill" data-kind="lecture">
+                        <IconCheck className="h-3 w-3" />
+                        محاضرة
+                      </span>
+                    ) : null}
+                    {section ? (
+                      <span className="kind-pill" data-kind="section">
+                        <IconCheck className="h-3 w-3" />
+                        سكشن
+                      </span>
+                    ) : null}
+                  </span>
+                </button>
               );
             })}
           </div>
         )}
+
+        <div className="mt-4 flex flex-wrap items-center gap-3">
+          <span className="text-sm font-medium text-slate-200">نوع الحصة:</span>
+          <div className="seg" role="group" aria-label="نوع الميعاد">
+            {(['lecture', 'section'] as const).map((k) => (
+              <button key={k} type="button" data-kind={k} aria-pressed={kind === k} onClick={() => pickKind(k)}>
+                {KIND_LABEL[k]}
+              </button>
+            ))}
+          </div>
+        </div>
       </section>
 
       {subject === null ? (
         <section className="panel">
-          <div className="empty-state sul-float-card">
-            <div className="empty-mark sul-float-icon" aria-hidden="true">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-                <rect x="3" y="4" width="18" height="18" rx="3" />
-                <path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01" />
-              </svg>
-            </div>
-            <p className="font-bold">مستعد تظبط جدولك؟</p>
-            <p className="muted text-sm">اختار مادة من فوق وهنرشّح لك أحسن المواعيد المتاحة ليك.</p>
-          </div>
-          <style jsx>{`
-            .sul-float-card {
-              animation: sulFloatPanel 4.2s ease-in-out infinite;
-              will-change: transform;
-            }
-            .sul-float-icon {
-              display: inline-flex;
-              align-items: center;
-              justify-content: center;
-              animation: sulFloatIcon 3.2s ease-in-out infinite;
-            }
-            @keyframes sulFloatPanel {
-              0%, 100% { transform: translateY(0px); }
-              50% { transform: translateY(-5px); }
-            }
-            @keyframes sulFloatIcon {
-              0%, 100% { transform: translateY(0px); }
-              50% { transform: translateY(-3px); }
-            }
-            @media (prefers-reduced-motion: reduce) {
-              .sul-float-card, .sul-float-icon { animation: none; }
-            }
-          `}</style>
+          <EmptyState
+            title="اختر مادة للبدء"
+            hint="سيتم ترتيب المواعيد المقترحة تلقائياً حسب مجموعتك وسكشنك وأوقات فراغك."
+          />
         </section>
       ) : enrolledRow ? (
         <section className="panel" aria-live="polite">
           <div className="problem" data-kind="ok">
-            <p className="font-bold">مستعد تظبط جدولك؟</p>
+            <p className="font-bold text-slate-100">
+              {subject.name} ({KIND_LABEL[kind]}) مسجلة بالفعل في جدولك.
+            </p>
             <p className="muted mt-1 text-sm">
-              {enrolledRow.staff_name}  {enrolledRow.room}
+              {enrolledRow.staff_name} · {enrolledRow.room}
             </p>
             <button type="button" className="btn btn-ghost btn-sm mt-3" onClick={onOpenSchedule}>
-              افتح جدولي لتغييرها
+              عرض جدولي للتعديل
             </button>
           </div>
         </section>
       ) : (
         <>
+          {/* 2) أوقات الفراغ */}
           <section className="panel" aria-labelledby="free-title">
             <h2 id="free-title" className="panel-title">
-              2. أوقات فراغك
+              <span className="tabular-nums">2.</span> تحديد أوقات الفراغ
             </h2>
             <AvailabilityGrid value={free} busy={busy} onChange={changeFree} />
           </section>
 
+          {/* 3) التسكين */}
           <section className="panel" aria-labelledby="result-title">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <h2 id="result-title" className="panel-title !mb-0">
-                3. المواعيد المقترحة
+                <span className="tabular-nums">3.</span> المواعيد المقترحة
               </h2>
               <div className="flex items-center gap-3">
                 {loading && plan ? <Spinner /> : null}
@@ -318,7 +321,7 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
                   onClick={doQuick}
                   disabled={pendingId !== null || loading || (plan !== null && plan.available.length === 0)}
                 >
-                  {pendingId === 'quick' ? 'جارٍ التسكين' : 'تسكين سريع بأقرب وقت متاح'}
+                  {pendingId === 'quick' ? 'جارٍ التسكين…' : 'تسكين سريع بأقرب وقت متاح'}
                 </button>
               </div>
             </div>
@@ -338,15 +341,15 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
               <ErrorState message={loadError} onRetry={() => setReload((n) => n + 1)} />
             ) : loading && !plan ? (
               <div className="grid gap-3 sm:grid-cols-2" aria-busy="true">
-                <Skeleton className="h-40" />
-                <Skeleton className="h-40" />
+                <Skeleton className="h-44" />
+                <Skeleton className="h-44" />
               </div>
             ) : plan === null ? null : !plan.hasSlots ? (
-              <EmptyState title="لسه مفيش مواعيد للمادة دي" hint="الإدارة هتضيفها قريباً." />
+              <EmptyState title="لا توجد مواعيد مضافة لهذه المادة حالياً" hint="ستُضاف المواعيد من لوحة الإدارة قريباً." />
             ) : plan.available.length === 0 ? (
               <EmptyState
-                title="مفيش مواعيد متاحة بالشروط الحالية"
-                hint="جرّب توسّع أوقات فراغك أو اختار أحد البدائل فوق."
+                title="لا توجد مواعيد متاحة بالشروط الحالية"
+                hint="يمكنك توسيع أوقات الفراغ أو اختيار أحد البدائل المقترحة أعلاه."
               />
             ) : (
               <>
@@ -356,15 +359,17 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
                   const open = expanded[tier] === true;
                   const visible = open ? list : list.slice(0, PREVIEW_COUNT);
                   return (
-                    <div key={tier} className="mb-5">
+                    <div key={tier} className="mb-5 last:mb-0">
                       <h3 className="tier-title">
-                        {tierTitle(tier, kind)} <span className="muted">({list.length})</span>
+                        <span>{tierTitle(tier, kind)}</span>
+                        <span className="muted tabular-nums">({list.length})</span>
                       </h3>
                       <div className="grid gap-3 sm:grid-cols-2">
                         {visible.map((s) => (
                           <SlotCard
                             key={s.slot_id}
                             slot={s}
+                            kind={kind}
                             pending={pendingId === s.slot_id}
                             disabled={pendingId !== null}
                             onEnroll={doEnroll}
@@ -387,13 +392,13 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
             )}
 
             {plan && nonAvailable.length > 0 ? (
-              <details className="mt-2">
+              <details className="mt-3">
                 <summary className="muted cursor-pointer text-sm">
-                  مواعيد غير متاحة ({nonAvailable.length}) وأسبابها
+                  مواعيد غير متاحة (<span className="tabular-nums">{nonAvailable.length}</span>) وأسباب عدم التوفر
                 </summary>
                 <div className="mt-3 grid gap-3 sm:grid-cols-2">
                   {nonAvailable.slice(0, 12).map((s) => (
-                    <SlotCard key={s.slot_id} slot={s} />
+                    <SlotCard key={s.slot_id} slot={s} kind={kind} />
                   ))}
                 </div>
               </details>
@@ -404,4 +409,3 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
     </div>
   );
 }
-

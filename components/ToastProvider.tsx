@@ -2,6 +2,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { IconClose } from '@/components/Icons';
 
 export type ToastTone = 'success' | 'error' | 'info' | 'warn';
 export type ToastInput = { tone: ToastTone; title: string; text?: string };
@@ -61,10 +62,10 @@ export default function ToastProvider({ children }: { children: ReactNode }) {
           <div key={t.id} className="toast" data-tone={t.tone} role={t.tone === 'error' ? 'alert' : 'status'}>
             <div className="flex-1">
               <p className="font-bold">{t.title}</p>
-              {t.text ? <p className="text-sm opacity-90">{t.text}</p> : null}
+              {t.text ? <p className="muted text-sm">{t.text}</p> : null}
             </div>
             <button type="button" className="toast-close" onClick={() => dismiss(t.id)} aria-label="إغلاق التنبيه">
-              ×
+              <IconClose />
             </button>
           </div>
         ))}

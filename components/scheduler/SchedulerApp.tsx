@@ -1,7 +1,8 @@
 'use client';
-import Link from 'next/link';
+
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
+import { IconAcademicMark, IconBook, IconCalendar, IconList } from '@/components/Icons';
 import { useToast } from '@/components/ToastProvider';
 import { ErrorState, Skeleton } from '@/components/ui';
 import type { MyScheduleRow, StudentRow } from '@/lib/database.types';
@@ -16,28 +17,6 @@ import ScheduleView from './ScheduleView';
 type Tab = 'book' | 'mine' | 'browse';
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' };
 
-function CalendarIcon() {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="22"
-      height="22"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <rect x="3.5" y="5" width="17" height="15.5" rx="3" />
-      <path d="M3.5 10h17" />
-      <path d="M8 3v4M16 3v4" />
-      <path d="M8 14.5h.01M12 14.5h.01M16 14.5h.01" />
-    </svg>
-  );
-}
-
 export default function SchedulerApp() {
   const { push } = useToast();
 
@@ -50,6 +29,7 @@ export default function SchedulerApp() {
   const [editing, setEditing] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
+  // العميل يُنشأ بعد التحميل في المتصفح فقط
   useEffect(() => {
     try {
       setDb(getBrowserClient());
@@ -89,6 +69,7 @@ export default function SchedulerApp() {
     }
   }, [db, push]);
 
+  // تحديث لحظي عند تعديل الجدول من تبويب أو جهاز آخر
   const profileId = profile?.id ?? null;
   useEffect(() => {
     if (!db || !profileId) return;
@@ -97,46 +78,43 @@ export default function SchedulerApp() {
     });
   }, [db, profileId, refreshSchedule]);
 
-  const afterRegister = useCallback(async (submittedStudent: StudentRow) => {
-    setProfile(submittedStudent);
-    setEditing(false);
-    setTab('book');
+  const afterRegister = useCallback(async () => {
     if (!db) return;
-    try {
-      const prof = await getMyProfile(db);
-      if (prof) setProfile(prof);
-      setSchedule(await getMySchedule(db));
-    } catch {
-      // نبقي على بيانات الطالب المسجلة ونعرض واجهة الجدول
-    }
+    const prof = await getMyProfile(db);
+    setProfile(prof);
+    setSchedule(prof ? await getMySchedule(db) : []);
+    setEditing(false);
   }, [db]);
 
   const studentLine = useMemo(() => {
     if (!profile || !catalog) return '';
     const group = catalog.groups.find((g) => g.id === profile.group_id)?.name ?? '';
     const section = catalog.sections.find((s) => s.id === profile.section_id)?.number;
-    return `مجموعة ${group}${section !== undefined ? `  سكشن ${section}` : ''}`;
+    return `مجموعة ${group}${section !== undefined ? ` · سكشن ${section}` : ''}`;
   }, [profile, catalog]);
 
   const header = (
     <header className="app-header no-print">
       <div className="flex items-center gap-3">
         <span className="brand-mark" aria-hidden="true">
-          <CalendarIcon />
+          <IconAcademicMark />
         </span>
-        <div className="min-w-0">
-          <h1 className="text-lg font-bold leading-tight">جداول الفرقة الأولى</h1>
-          <p className="muted text-sm">نظم المعلومات الإدارية</p>
+        <div>
+          <h1 className="text-lg font-bold leading-tight text-slate-100">جداول الفرقة الأولى</h1>
+          <p className="muted text-sm">قسم نظم المعلومات الإدارية</p>
         </div>
       </div>
+
       {profile && catalog ? (
-        <div className="flex min-w-0 items-center gap-3">
-          <div className="min-w-0 text-end text-sm">
-            <p className="font-medium [overflow-wrap:anywhere]">{profile.full_name}</p>
-            <p className="muted">{studentLine}</p>
+        <div className="student-pill flex-wrap">
+          <div className="text-start text-sm">
+            <p className="font-semibold text-slate-100">{profile.full_name}</p>
+            <p className="muted tabular-nums text-xs">
+              كود {profile.university_code} · {studentLine}
+            </p>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm shrink-0" onClick={() => setEditing(true)}>
-            تعديل بياناتي
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>
+            تعديل البيانات
           </button>
         </div>
       ) : null}
@@ -170,67 +148,41 @@ export default function SchedulerApp() {
   } else {
     body = (
       <>
-        <div className="tabs no-print" role="tablist" aria-label="أقسام التطبيق">
-          <button
-            type="button"
-            role="tab"
-            id="tab-book"
-            aria-controls="panel-view"
-            className="tab"
-            aria-selected={tab === 'book'}
-            onClick={() => setTab('book')}
-          >
-            حجز مادة
+        <nav className="tabs no-print" role="tablist" aria-label="أقسام التطبيق">
+          <button type="button" role="tab" className="tab" aria-selected={tab === 'book'} onClick={() => setTab('book')}>
+            <IconBook />
+            <span>حجز مادة</span>
           </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-mine"
-            aria-controls="panel-view"
-            className="tab"
-            aria-selected={tab === 'mine'}
-            onClick={() => setTab('mine')}
-          >
-            جدولي
-            {schedule.length > 0 ? <span className="tab-count">{schedule.length}</span> : null}
+          <button type="button" role="tab" className="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>
+            <IconCalendar />
+            <span>جدولي</span>
+            {schedule.length > 0 ? <span className="tab-count tabular-nums">{schedule.length}</span> : null}
           </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-browse"
-            aria-controls="panel-view"
-            className="tab"
-            aria-selected={tab === 'browse'}
-            onClick={() => setTab('browse')}
-          >
-            كل المواعيد
+          <button type="button" role="tab" className="tab" aria-selected={tab === 'browse'} onClick={() => setTab('browse')}>
+            <IconList />
+            <span>كل المواعيد</span>
           </button>
-          <Link href="/share" className="tab">
-            شارك
-          </Link>
-        </div>
+        </nav>
 
-        <div key={tab} id="panel-view" role="tabpanel" aria-labelledby={`tab-${tab}`} className="view-enter">
-          {tab === 'book' ? (
-            <BookingPanel
-              db={db}
-              catalog={catalog}
-              schedule={schedule}
-              onChanged={refreshSchedule}
-              onOpenSchedule={() => setTab('mine')}
-            />
-          ) : tab === 'mine' ? (
-            <ScheduleView
-              db={db}
-              schedule={schedule}
-              totalSubjects={catalog.subjects.length}
-              onChanged={refreshSchedule}
-              onGoBook={() => setTab('book')}
-            />
-          ) : (
-            <BrowsePanel db={db} catalog={catalog} />
-          )}
-        </div>
+        {tab === 'book' ? (
+          <BookingPanel
+            db={db}
+            catalog={catalog}
+            schedule={schedule}
+            onChanged={refreshSchedule}
+            onOpenSchedule={() => setTab('mine')}
+          />
+        ) : tab === 'mine' ? (
+          <ScheduleView
+            db={db}
+            schedule={schedule}
+            totalSubjects={catalog.subjects.length}
+            onChanged={refreshSchedule}
+            onGoBook={() => setTab('book')}
+          />
+        ) : (
+          <BrowsePanel db={db} catalog={catalog} />
+        )}
       </>
     );
   }

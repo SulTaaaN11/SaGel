@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Field } from '@/components/ui';
 import type { SlotRow } from '@/lib/database.types';
-import { DAYS, DEFAULT_CAPACITY, KIND_LABEL, PERIODS, dayLabel } from '@/lib/schedule';
+import { DAYS, DEFAULT_CAPACITY, KIND_LABEL, PERIOD_BLOCKS, PERIODS, dayLabel, formatPeriodLabel } from '@/lib/schedule';
 import type { Catalog, SlotKind } from '@/lib/services';
 
 export type SlotFormValues = {
@@ -206,13 +206,20 @@ export default function AdminSlotForm({ catalog, slots, initial, busy, onSubmit,
           </select>
         </Field>
 
-        <Field label="الفترة">
-          <select className="input" value={period} onChange={(e) => setPeriod(e.target.value)}>
-            <option value="">اختر الفترة</option>
-            {PERIODS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.id}: {p.start} - {p.end}
-              </option>
+        <Field label="الفترة (مجمعة بالفترات المزدوجة)">
+          <select className="input tabular-nums" value={period} onChange={(e) => setPeriod(e.target.value)}>
+            <option value="">اختر الحصة</option>
+            {PERIOD_BLOCKS.map((block) => (
+              <optgroup key={block.id} label={`فترة ${block.label} (${block.start} - ${block.end})`}>
+                {block.periods.map((pid) => {
+                  const p = PERIODS.find((item) => item.id === pid);
+                  return (
+                    <option key={pid} value={pid}>
+                      حصة {pid}: {p ? `${p.start} - ${p.end}` : ''}
+                    </option>
+                  );
+                })}
+              </optgroup>
             ))}
           </select>
         </Field>
@@ -240,8 +247,8 @@ export default function AdminSlotForm({ catalog, slots, initial, busy, onSubmit,
       </div>
 
       {day !== '' && period !== '' ? (
-        <p className="muted text-sm">
-          الميعاد: {dayLabel(Number(day))} · الفترة {period}
+        <p className="muted text-sm tabular-nums">
+          الميعاد: {dayLabel(Number(day))} · {formatPeriodLabel(Number(period))}
         </p>
       ) : null}
 
@@ -261,8 +268,8 @@ export default function AdminSlotForm({ catalog, slots, initial, busy, onSubmit,
         <button type="button" className="btn btn-ghost flex-1" onClick={onCancel} disabled={busy}>
           إلغاء
         </button>
-        <button type="submit" className="btn flex-1" disabled={busy}>
-          {busy ? 'جارٍ الحفظ…' : editing ? 'حفظ التعديلات' : 'إضافة الميعاد'}
+        <button type="submit" className="btn btn-accent flex-1" disabled={busy}>
+          {busy ? 'جارٍ الحفظ...' : editing ? 'معاينة التعديل' : 'معاينة الإضافة'}
         </button>
       </div>
     </form>

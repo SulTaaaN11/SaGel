@@ -2,8 +2,9 @@
 
 import { useEffect, useId, useRef } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
-import { STATUS_LABEL } from '@/lib/constants';
-import type { SlotStatus } from '@/lib/database.types';
+import { IconAlert, IconCalendar, IconClose } from '@/components/Icons';
+import { KIND_LABEL, STATUS_LABEL } from '@/lib/constants';
+import type { SlotKind, SlotStatus } from '@/lib/database.types';
 
 export function Spinner({ label }: { label?: string }) {
   return (
@@ -21,9 +22,11 @@ export function Skeleton({ className = '' }: { className?: string }) {
 export function EmptyState({ title, hint, action }: { title: string; hint?: string; action?: ReactNode }) {
   return (
     <div className="empty-state">
-      <div className="empty-mark" aria-hidden="true" />
+      <div className="empty-mark" aria-hidden="true">
+        <IconCalendar />
+      </div>
       <p className="font-bold">{title}</p>
-      {hint ? <p className="muted text-sm">{hint}</p> : null}
+      {hint ? <p className="muted max-w-md text-sm">{hint}</p> : null}
       {action ? <div className="mt-2">{action}</div> : null}
     </div>
   );
@@ -32,15 +35,25 @@ export function EmptyState({ title, hint, action }: { title: string; hint?: stri
 export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
   return (
     <div className="empty-state" role="alert">
-      <div className="empty-mark" data-tone="error" aria-hidden="true" />
-      <p className="font-bold">حصلت مشكلة</p>
-      <p className="muted text-sm">{message}</p>
+      <div className="empty-mark" data-tone="error" aria-hidden="true">
+        <IconAlert />
+      </div>
+      <p className="font-bold">تعذّر إتمام التحميل</p>
+      <p className="muted max-w-md text-sm">{message}</p>
       {onRetry ? (
         <button type="button" className="btn btn-ghost mt-2" onClick={onRetry}>
           إعادة المحاولة
         </button>
       ) : null}
     </div>
+  );
+}
+
+export function KindBadge({ kind }: { kind: SlotKind }) {
+  return (
+    <span className="kind-pill" data-kind={kind}>
+      {KIND_LABEL[kind]}
+    </span>
   );
 }
 
@@ -68,7 +81,7 @@ export function CapacityBar({ enrolled, capacity }: { enrolled: number; capacity
       >
         <span style={{ width: `${pct}%` }} />
       </div>
-      <span className="capacity-text">
+      <span className="capacity-text tabular-nums">
         {enrolled} / {capacity}
       </span>
     </div>
@@ -78,7 +91,7 @@ export function CapacityBar({ enrolled, capacity }: { enrolled: number; capacity
 export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
   return (
     <label className="flex flex-col gap-1.5 text-sm">
-      <span className="font-medium">{label}</span>
+      <span className="font-medium text-slate-200">{label}</span>
       {children}
       {hint ? <span className="field-hint">{hint}</span> : null}
     </label>
@@ -159,11 +172,11 @@ export function Modal({
         className={`dialog dialog-enter ${wide ? 'dialog-wide' : ''}`}
       >
         <div className="mb-4 flex items-center justify-between gap-3">
-          <h2 id={titleId} className="text-lg font-bold">
+          <h2 id={titleId} className="text-lg font-bold text-slate-100">
             {title}
           </h2>
           <button type="button" className="toast-close" onClick={onClose} disabled={busy} aria-label="إغلاق">
-            ×
+            <IconClose />
           </button>
         </div>
         {children}

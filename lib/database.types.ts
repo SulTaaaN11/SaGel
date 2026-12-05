@@ -1,4 +1,4 @@
-// الأنواع هنا مطابقة لملف schema.sql المنفّذ في Supabase.
+// الأنواع هنا مطابقة لهيكلة Supabase الفعلية + توسعات migration-002 الاختيارية.
 // ملاحظة: نستخدم type aliases (وليس interfaces) لأن supabase-js يتطلب ذلك.
 
 export type Json =
@@ -13,11 +13,12 @@ export type SlotKind = 'lecture' | 'section';
 export type StaffRole = 'doctor' | 'assistant';
 export type SlotStatus = 'available' | 'full' | 'closed' | 'conflict' | 'not_free' | 'already_enrolled';
 export type Tier = 1 | 2 | 3;
+export type StudentAccessRole = 'student' | 'delegate' | 'restricted';
 
 // ---------- Rows ----------
 export type PeriodRow = { id: number; starts_at: string; ends_at: string };
-export type GroupRow = { id: number; name: string; sort_order: number };
-export type SectionRow = { id: number; group_id: number; number: number };
+export type GroupRow = { id: number; name: string; sort_order: number; is_active?: boolean };
+export type SectionRow = { id: number; group_id: number; number: number; is_active?: boolean };
 export type SubjectRow = { id: number; name: string };
 export type StaffRow = { id: number; full_name: string; role: StaffRole };
 export type StudentRow = {
@@ -27,6 +28,8 @@ export type StudentRow = {
   group_id: number;
   section_id: number;
   created_at: string;
+  is_active?: boolean;
+  access_role?: StudentAccessRole;
 };
 export type SlotRow = {
   id: string;
@@ -51,6 +54,25 @@ export type EnrollmentRow = {
   kind: SlotKind;
   day: number;
   period: number;
+  created_at: string;
+};
+export type AdminLoginAttemptRow = {
+  client_key: string;
+  attempts: number;
+  first_failed_at: string | null;
+  locked_until: string | null;
+  updated_at: string;
+};
+export type AdminAuditLogRow = {
+  id: string;
+  action: string;
+  entity_type: string;
+  entity_id: string | null;
+  summary: string;
+  before_data: Json | null;
+  after_data: Json | null;
+  actor_label: string;
+  client_hash: string | null;
   created_at: string;
 };
 
@@ -101,10 +123,10 @@ export type Database = {
   public: {
     Tables: {
       periods: Table<PeriodRow, PeriodRow>;
-      groups: Table<GroupRow, { name: string; sort_order?: number }>;
-      sections: Table<SectionRow, { group_id: number; number: number }>;
-      subjects: Table<SubjectRow, { name: string }>;
-      staff: Table<StaffRow, { full_name: string; role: StaffRole }>;
+      groups: Table<GroupRow, { id?: number; name: string; sort_order?: number; is_active?: boolean }>;
+      sections: Table<SectionRow, { id?: number; group_id: number; number: number; is_active?: boolean }>;
+      subjects: Table<SubjectRow, { id?: number; name: string }>;
+      staff: Table<StaffRow, { id?: number; full_name: string; role: StaffRole }>;
       students: Table<
         StudentRow,
         {
@@ -114,6 +136,8 @@ export type Database = {
           group_id: number;
           section_id: number;
           created_at?: string;
+          is_active?: boolean;
+          access_role?: StudentAccessRole;
         }
       >;
       slots: Table<
@@ -139,11 +163,35 @@ export type Database = {
           id?: string;
           student_id: string;
           slot_id: string;
-          // تُملأ تلقائياً بواسطة trigger من الميعاد
           subject_id?: number;
           kind?: SlotKind;
           day?: number;
           period?: number;
+          created_at?: string;
+        }
+      >;
+      admin_login_attempts: Table<
+        AdminLoginAttemptRow,
+        {
+          client_key: string;
+          attempts?: number;
+          first_failed_at?: string | null;
+          locked_until?: string | null;
+          updated_at?: string;
+        }
+      >;
+      admin_audit_logs: Table<
+        AdminAuditLogRow,
+        {
+          id?: string;
+          action: string;
+          entity_type: string;
+          entity_id?: string | null;
+          summary: string;
+          before_data?: Json | null;
+          after_data?: Json | null;
+          actor_label?: string;
+          client_hash?: string | null;
           created_at?: string;
         }
       >;
@@ -176,6 +224,7 @@ export type Database = {
       };
       // service_role فقط (من Route Handlers في السيرفر)
       admin_delete_slot: { Args: { p_slot_id: string; p_force?: boolean }; Returns: Json };
+      admin_swap_slots: { Args: { p_slot_a: string; p_slot_b: string }; Returns: Json };
     };
     Enums: { slot_kind: SlotKind; staff_role: StaffRole };
     CompositeTypes: { [_ in never]: never };

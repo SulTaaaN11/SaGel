@@ -1,5 +1,6 @@
 import type { SlotStatus, SuggestedSlotRow } from '@/lib/database.types';
-import { DAYS, PERIODS } from '@/lib/constants';
+import { DAYS, PERIODS, PERIOD_BLOCKS } from '@/lib/constants';
+import type { PeriodBlock, PeriodBlockId } from '@/lib/constants';
 
 // للتوافق: الثوابت تُستورد من lib/constants وتُعاد تصديرها هنا.
 export * from '@/lib/constants';
@@ -29,8 +30,22 @@ export function periodRange(period: number): string {
   return p ? `${formatTime(p.start)} - ${formatTime(p.end)}` : '';
 }
 
+export function getPeriodBlock(period: number): PeriodBlock | undefined {
+  return PERIOD_BLOCKS.find((b) => b.periods[0] === period || b.periods[1] === period);
+}
+
+export function periodBlockRange(blockId: PeriodBlockId): string {
+  const block = PERIOD_BLOCKS.find((b) => b.id === blockId);
+  return block ? `${formatTime(block.start)} - ${formatTime(block.end)}` : '';
+}
+
+export function formatPeriodLabel(period: number): string {
+  const block = getPeriodBlock(period);
+  return block ? `فترة ${block.label} (حصة ${period})` : `الفترة ${period}`;
+}
+
 export function describeSlot(s: Pick<SuggestedSlotRow, 'day_no' | 'period_no' | 'staff_name' | 'room'>): string {
-  return `${dayLabel(s.day_no)} · الفترة ${s.period_no} (${periodRange(s.period_no)}) · ${s.staff_name} · ${s.room}`;
+  return `${dayLabel(s.day_no)} · ${formatPeriodLabel(s.period_no)} (${periodRange(s.period_no)}) · ${s.staff_name} · ${s.room}`;
 }
 
 /** حالة الميعاد للعرض العام (قائمة المواعيد ولوحة الإدارة). */

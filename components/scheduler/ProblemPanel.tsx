@@ -13,13 +13,13 @@ type Props = {
 function actionButtonLabel(a: ResolutionAction): string {
   switch (a.type) {
     case 'enroll':
-      return a.outsideFreeTime ? 'سكّن (خارج فراغك)' : 'سكّن هنا';
+      return a.outsideFreeTime ? 'تسجيل (خارج الفراغ)' : 'تسجيل هنا';
     case 'widen_free_time':
-      return 'أضف الفترات';
+      return 'إضافة الفترات';
     case 'resolve_conflict':
-      return 'افتح جدولي';
+      return 'فتح جدولي';
     case 'contact_admin':
-      return 'تفاصيل';
+      return 'التفاصيل';
   }
 }
 
@@ -28,7 +28,7 @@ export default function ProblemPanel({ resolution, message, pendingId, onAction 
 
   return (
     <div className="problem" data-kind={resolution?.kind ?? 'blocked'} role="status" aria-live="polite">
-      <p className="font-bold">{resolution?.headline ?? message}</p>
+      <p className="font-bold text-slate-100">{resolution?.headline ?? message}</p>
       {resolution && message && message !== resolution.headline ? (
         <p className="muted mt-1 text-sm">{message}</p>
       ) : null}
@@ -54,8 +54,12 @@ export default function ProblemPanel({ resolution, message, pendingId, onAction 
               const key = a.type === 'enroll' ? a.slot.slot_id : `${a.type}-${i}`;
               const pending = a.type === 'enroll' && pendingId === a.slot.slot_id;
               return (
-                <li key={key} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2" style={{ borderColor: 'var(--line)' }}>
-                  <span className="min-w-0 flex-1 text-sm">{a.label}</span>
+                <li
+                  key={key}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-2.5"
+                  style={{ borderColor: 'var(--line)', background: 'rgb(11 17 32 / 0.45)' }}
+                >
+                  <span className="min-w-0 flex-1 tabular-nums text-sm">{a.label}</span>
                   <button
                     type="button"
                     className="btn btn-sm btn-ghost"

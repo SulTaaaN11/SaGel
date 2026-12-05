@@ -17,7 +17,7 @@ export const DAYS = [
   { index: 5, label: 'الخميس', short: 'خميس' },
 ] as const;
 
-// ---------- الفترات (مطابقة لجدول periods) ----------
+// ---------- الفترات الفردية (1..8، مطابقة لجدول periods وعمود slots.period) ----------
 export const PERIODS = [
   { id: 1, start: '09:15', end: '10:00' },
   { id: 2, start: '10:00', end: '10:45' },
@@ -28,6 +28,17 @@ export const PERIODS = [
   { id: 7, start: '02:20', end: '03:00' },
   { id: 8, start: '03:00', end: '03:45' },
 ] as const;
+
+// ---------- الفترات المزدوجة للعرض والتجميع المنطقي دون تغيير تخزين slots.period ----------
+export const PERIOD_BLOCKS = [
+  { id: '1-2', label: '1-2', title: 'الفترة الأولى', periods: [1, 2] as const, start: '09:15', end: '10:45' },
+  { id: '3-4', label: '3-4', title: 'الفترة الثانية', periods: [3, 4] as const, start: '10:55', end: '12:25' },
+  { id: '5-6', label: '5-6', title: 'الفترة الثالثة', periods: [5, 6] as const, start: '12:45', end: '02:10' },
+  { id: '7-8', label: '7-8', title: 'الفترة الرابعة', periods: [7, 8] as const, start: '02:20', end: '03:45' },
+] as const;
+
+export type PeriodBlock = (typeof PERIOD_BLOCKS)[number];
+export type PeriodBlockId = PeriodBlock['id'];
 
 // ---------- المجموعات والسكاشن ----------
 export const GROUP_NAMES = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'] as const;
