@@ -1,5 +1,12 @@
 import type { Json, MyScheduleRow } from '@/lib/database.types';
-import { cellKey, describeSlot, isValidCell, type FreeTime } from '@/lib/schedule';
+import {
+  cellKey,
+  describeSlot,
+  getPeriodBlock,
+  groupPairedRecords,
+  isValidCell,
+  type FreeTime,
+} from '@/lib/schedule';
 import type {
   EnrollmentPlan,
   Resolution,
@@ -44,12 +51,51 @@ const emptyCounts = (): Record<SlotStatus, number> => ({
   already_enrolled: 0,
 });
 
+const STATUS_RANK: Record<SlotStatus, number> = {
+  already_enrolled: 0,
+  available: 1,
+  conflict: 2,
+  not_free: 3,
+  full: 4,
+  closed: 5,
+};
+
+/** دمج نصفي أي فترة مزدوجة متجاورة (1-2، 3-4، 5-6، 7-8) في بطاقة ميعاد واحدة متماسكة. */
+export function mergeSuggestedSlots(rows: readonly SuggestedSlot[]): SuggestedSlot[] {
+  return groupPairedRecords(
+    rows,
+    (r) => {
+      const blockId = getPeriodBlock(r.period_no)?.id ?? String(r.period_no);
+      return `${r.group_name}|${r.section_number ?? ''}|${r.staff_name}|${r.room}|${r.day_no}|${blockId}`;
+    },
+    (group) => {
+      if (group.length === 1) return group[0];
+      const byPriority = [...group].sort(
+        (a, b) =>
+          STATUS_RANK[a.status] - STATUS_RANK[b.status] ||
+          b.enrolled_count - a.enrolled_count ||
+          a.period_no - b.period_no,
+      );
+      const primary = byPriority[0];
+      const byPeriod = [...group].sort((a, b) => a.period_no - b.period_no);
+      const first = byPeriod[0];
+      const last = byPeriod[byPeriod.length - 1];
+      return {
+        ...primary,
+        period_no: first.period_no,
+        starts_at: first.starts_at,
+        ends_at: last.ends_at,
+      };
+    },
+  );
+}
+
 /**
  * rows: نتيجة suggest_slots مع أوقات الفراغ المحددة.
  * anyTimeRows: نفس النتيجة بدون قيد فراغ (لاقتراح بدائل خارج الفراغ) أو null.
  */
 export function buildPlan(rows: SuggestedSlot[], anyTimeRows: SuggestedSlot[] | null): EnrollmentPlan {
-  const sorted = [...rows].sort(compareSlots);
+  const sorted = mergeSuggestedSlots(rows).sort(compareSlots);
   const counts = emptyCounts();
   for (const r of sorted) counts[r.status] += 1;
 
@@ -58,7 +104,8 @@ export function buildPlan(rows: SuggestedSlot[], anyTimeRows: SuggestedSlot[] | 
   for (const s of available) byTier[s.tier].push(s);
 
   const availableIds = new Set(available.map((s) => s.slot_id));
-  const outsideFreeTime = (anyTimeRows ?? [])
+  const mergedAnyTime = anyTimeRows ? mergeSuggestedSlots(anyTimeRows) : [];
+  const outsideFreeTime = mergedAnyTime
     .filter((s) => s.status === 'available' && !availableIds.has(s.slot_id))
     .sort(compareSlots);
 
@@ -81,16 +128,24 @@ export function extractConflictSubject(reason: string): string {
   return reason.startsWith(CONFLICT_PREFIX) ? reason.slice(CONFLICT_PREFIX.length).trim() : reason;
 }
 
+function pairedPeriod(period: number): number | null {
+  if (period < 1 || period > 8) return null;
+  return period % 2 === 1 ? period + 1 : period - 1;
+}
+
 function uniqueCells(slots: SuggestedSlot[], max: number): FreeTime[] {
   const seen = new Set<string>();
   const cells: FreeTime[] = [];
   for (const s of slots) {
-    const cell = { day: s.day_no, period: s.period_no };
-    const key = cellKey(cell);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    cells.push(cell);
-    if (cells.length >= max) break;
+    const pair = [s.period_no, pairedPeriod(s.period_no)].filter((p): p is number => p !== null);
+    for (const p of pair) {
+      const cell = { day: s.day_no, period: p };
+      const key = cellKey(cell);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cells.push(cell);
+    }
+    if (cells.length >= max * 2) break;
   }
   return cells;
 }
@@ -214,11 +269,18 @@ export function buildResolution(plan: EnrollmentPlan): Resolution {
   };
 }
 
-/** الفترات المشغولة في جدول الطالب: مفتاح "يوم-فترة" ← اسم المادة (لعرض مؤشر التعارض في شبكة الفراغ). */
+/** الفترات المشغولة في جدول الطالب: مفتاح "يوم-فترة" ← اسم المادة (تشمل الفترتين المقترنتين 1-2، 3-4، 5-6، 7-8). */
 export function buildBusyMap(schedule: MyScheduleRow[]): Map<string, string> {
   const map = new Map<string, string>();
   for (const row of schedule) {
     map.set(cellKey({ day: row.day_no, period: row.period_no }), row.subject_name);
+    const partner = pairedPeriod(row.period_no);
+    if (partner !== null) {
+      const partnerKey = cellKey({ day: row.day_no, period: partner });
+      if (!map.has(partnerKey)) {
+        map.set(partnerKey, row.subject_name);
+      }
+    }
   }
   return map;
 }

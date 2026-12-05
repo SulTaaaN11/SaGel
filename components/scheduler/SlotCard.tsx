@@ -2,7 +2,7 @@
 
 import { CapacityBar, KindBadge, StatusBadge } from '@/components/ui';
 import type { SlotKind } from '@/lib/database.types';
-import { dayLabel, formatPeriodLabel, periodRange } from '@/lib/schedule';
+import { dayLabel, doublePeriodRange, formatDoublePeriodLabel } from '@/lib/schedule';
 import type { SuggestedSlot } from '@/lib/services';
 
 type Props = {
@@ -17,6 +17,8 @@ type Props = {
 export default function SlotCard({ slot, kind, subjectName, pending = false, disabled = false, onEnroll }: Props) {
   const place =
     slot.section_number !== null ? `مجموعة ${slot.group_name} · سكشن ${slot.section_number}` : `مجموعة ${slot.group_name}`;
+  const periodText = formatDoublePeriodLabel(slot.period_no);
+  const timeText = doublePeriodRange(slot.period_no);
 
   return (
     <article className="slot-card" data-status={slot.status} data-kind={kind}>
@@ -24,9 +26,9 @@ export default function SlotCard({ slot, kind, subjectName, pending = false, dis
         <div className="min-w-0">
           {subjectName ? <p className="truncate font-bold text-slate-100">{subjectName}</p> : null}
           <p className="font-bold tabular-nums text-slate-100">
-            {dayLabel(slot.day_no)} · {formatPeriodLabel(slot.period_no)}
+            {dayLabel(slot.day_no)} · {periodText}
           </p>
-          <p className="muted tabular-nums text-sm">{periodRange(slot.period_no)}</p>
+          <p className="muted tabular-nums text-sm">{timeText}</p>
         </div>
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           {kind ? <KindBadge kind={kind} /> : null}

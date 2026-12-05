@@ -6,7 +6,15 @@ import SmartSearchInput from '@/components/SmartSearchInput';
 import { useToast } from '@/components/ToastProvider';
 import { EmptyState, ErrorState, Skeleton, Spinner } from '@/components/ui';
 import type { MyScheduleRow } from '@/lib/database.types';
-import { KIND_LABEL, TIER_LABEL, cellKey } from '@/lib/schedule';
+import {
+  DAYS,
+  KIND_LABEL,
+  TIER_LABEL,
+  cellKey,
+  dayLabel,
+  doublePeriodRange,
+  formatDoublePeriodLabel,
+} from '@/lib/schedule';
 import type { FreeTime } from '@/lib/schedule';
 import { buildSearchSuggestions, scoreTextMatch } from '@/lib/search';
 import type { SearchSuggestion } from '@/lib/search';
@@ -306,8 +314,8 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
             <p className="font-bold text-slate-100">
               {subject.name} ({KIND_LABEL[kind]}) مسجلة بالفعل في جدولك.
             </p>
-            <p className="muted mt-1 text-sm">
-              {enrolledRow.staff_name} · {enrolledRow.room}
+            <p className="muted mt-1 text-sm tabular-nums">
+              {dayLabel(enrolledRow.day_no)} · {formatDoublePeriodLabel(enrolledRow.period_no)} ({doublePeriodRange(enrolledRow.period_no)}) · {enrolledRow.staff_name} · {enrolledRow.room}
             </p>
             <button type="button" className="btn btn-ghost btn-sm mt-3" onClick={onOpenSchedule}>
               عرض جدولي للتعديل

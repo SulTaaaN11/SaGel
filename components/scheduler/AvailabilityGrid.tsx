@@ -1,8 +1,7 @@
 'use client';
 
-import { Fragment } from 'react';
 import { IconCheck } from '@/components/Icons';
-import { DAYS, PERIODS, PERIOD_BLOCKS, cellKey, formatTime } from '@/lib/schedule';
+import { DAYS, PERIOD_BLOCKS, cellKey, formatTime } from '@/lib/schedule';
 import type { FreeTime, PeriodBlock } from '@/lib/schedule';
 
 type Props = {
@@ -13,19 +12,47 @@ type Props = {
 };
 
 export default function AvailabilityGrid({ value, busy, onChange }: Props) {
-  const isBusy = (day: number, period: number) => busy.has(cellKey({ day, period }));
+  const isPeriodBusy = (day: number, period: number) => busy.has(cellKey({ day, period }));
 
-  function toggleCell(day: number, period: number) {
-    if (isBusy(day, period)) return;
-    const key = cellKey({ day, period });
+  function blockBusyName(day: number, block: PeriodBlock): string | undefined {
+    for (const p of block.periods) {
+      const name = busy.get(cellKey({ day, period: p }));
+      if (name) return name;
+    }
+    return undefined;
+  }
+
+  function blockState(day: number, block: PeriodBlock): 'busy' | 'free' | 'idle' {
+    if (blockBusyName(day, block)) return 'busy';
+    const selected = block.periods.every((p) => value.has(cellKey({ day, period: p })));
+    return selected ? 'free' : 'idle';
+  }
+
+  function blockCellsForDay(day: number, block: PeriodBlock): FreeTime[] {
+    return block.periods.map((period) => ({ day, period }));
+  }
+
+  const dayCells = (day: number): FreeTime[] =>
+    PERIOD_BLOCKS.flatMap((block) => blockCellsForDay(day, block));
+
+  const blockRowCells = (block: PeriodBlock): FreeTime[] =>
+    DAYS.flatMap((d) => blockCellsForDay(d.index, block));
+
+  function toggleBlock(day: number, block: PeriodBlock) {
+    if (blockBusyName(day, block)) return;
+    const cells = blockCellsForDay(day, block);
+    const allOn = cells.every((c) => value.has(cellKey(c)));
     const next = new Set(value);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
+    for (const c of cells) {
+      const k = cellKey(c);
+      if (allOn) next.delete(k);
+      else next.add(k);
+    }
     onChange(next);
   }
 
   function toggleMany(cells: FreeTime[]) {
-    const usable = cells.filter((c) => !isBusy(c.day, c.period));
+    const usable = cells.filter((c) => !isPeriodBusy(c.day, c.period));
     if (usable.length === 0) return;
     const allOn = usable.every((c) => value.has(cellKey(c)));
     const next = new Set(value);
@@ -44,19 +71,14 @@ export default function AvailabilityGrid({ value, busy, onChange }: Props) {
     const next = new Set<string>();
     for (const d of DAYS) {
       for (const p of periods) {
-        if (!isBusy(d.index, p)) next.add(cellKey({ day: d.index, period: p }));
+        if (!isPeriodBusy(d.index, p)) next.add(cellKey({ day: d.index, period: p }));
       }
     }
     onChange(next);
   }
 
-  const dayCells = (day: number): FreeTime[] => PERIODS.map((p) => ({ day, period: p.id }));
-  const periodCells = (period: number): FreeTime[] => DAYS.map((d) => ({ day: d.index, period }));
-  const blockCells = (block: PeriodBlock): FreeTime[] =>
-    DAYS.flatMap((d) => block.periods.map((period) => ({ day: d.index, period })));
-
-  const isBlockActive = (block: PeriodBlock) => {
-    const usable = blockCells(block).filter((c) => !isBusy(c.day, c.period));
+  const isRowActive = (block: PeriodBlock) => {
+    const usable = blockRowCells(block).filter((c) => !isPeriodBusy(c.day, c.period));
     return usable.length > 0 && usable.every((c) => value.has(cellKey(c)));
   };
 
@@ -77,15 +99,60 @@ export default function AvailabilityGrid({ value, busy, onChange }: Props) {
         </button>
       </div>
 
-      <div className="overflow-x-auto">
+      {/* عرض الموبايل: بطاقات يومية مدمجة للفترات المزدوجة الـ 4 بدون تمرير أفقي */}
+      <div className="avail-mobile sm:hidden">
+        {DAYS.map((d) => {
+          const activeCount = PERIOD_BLOCKS.filter((b) => blockState(d.index, b) === 'free').length;
+          return (
+            <section key={d.index} className="avail-day-card" aria-label={`أوقات فراغ يوم ${d.label}`}>
+              <div className="avail-day-head">
+                <span className="font-bold text-slate-100">{d.label}</span>
+                <button
+                  type="button"
+                  className="avail-day-toggle tabular-nums"
+                  onClick={() => toggleMany(dayCells(d.index))}
+                >
+                  {activeCount > 0 ? `محدد ${activeCount}/4` : 'تحديد اليوم'}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {PERIOD_BLOCKS.map((block) => {
+                  const busyName = blockBusyName(d.index, block);
+                  const state = blockState(d.index, block);
+                  return (
+                    <button
+                      key={block.id}
+                      type="button"
+                      className="avail-mobile-cell"
+                      data-state={state}
+                      aria-pressed={state === 'free'}
+                      disabled={state === 'busy'}
+                      aria-label={`${d.label} فترة ${block.label}${busyName ? ` (مشغولة: ${busyName})` : ''}`}
+                      onClick={() => toggleBlock(d.index, block)}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1.5">
+                        <span className="font-bold tabular-nums">فترة {block.label}</span>
+                        {state === 'free' ? <IconCheck /> : null}
+                      </div>
+                      <span className="avail-block-time tabular-nums">
+                        {state === 'busy' ? `مشغول: ${busyName}` : `${formatTime(block.start)} - ${formatTime(block.end)}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })}
+      </div>
+
+      {/* عرض الكمبيوتر والتابلت: جدول موحّد من 4 فترات مزدوجة × 6 أيام */}
+      <div className="hidden overflow-x-auto sm:block">
         <table className="avail-table">
           <thead>
             <tr>
               <th scope="col" className="text-center">
-                الفترة
-              </th>
-              <th scope="col" className="text-center">
-                الحصة
+                الفترة المزدوجة
               </th>
               {DAYS.map((d) => (
                 <th key={d.index} scope="col">
@@ -95,7 +162,7 @@ export default function AvailabilityGrid({ value, busy, onChange }: Props) {
                     onClick={() => toggleMany(dayCells(d.index))}
                     title={`تحديد أو إلغاء يوم ${d.label} بالكامل`}
                   >
-                    {d.short}
+                    {d.label}
                   </button>
                 </th>
               ))}
@@ -103,76 +170,54 @@ export default function AvailabilityGrid({ value, busy, onChange }: Props) {
           </thead>
           <tbody>
             {PERIOD_BLOCKS.map((block) => {
-              const blockRows = block.periods
-                .map((pid) => PERIODS.find((p) => p.id === pid))
-                .filter((p): p is (typeof PERIODS)[number] => p !== undefined);
-              const active = isBlockActive(block);
-
+              const rowActive = isRowActive(block);
               return (
-                <Fragment key={block.id}>
-                  {blockRows.map((p, idx) => (
-                    <tr key={p.id} className={idx === 0 ? 'is-block-start' : 'is-block-end'}>
-                      {idx === 0 ? (
-                        <th scope="rowgroup" rowSpan={blockRows.length} className="avail-block-cell">
-                          <button
-                            type="button"
-                            className="avail-block-pill"
-                            data-active={active}
-                            aria-pressed={active}
-                            onClick={() => toggleMany(blockCells(block))}
-                            title={`تحديد أو إلغاء الفترة المزدوجة ${block.label} بالكامل`}
-                          >
-                            <span className="avail-block-label tabular-nums">{block.label}</span>
-                            <span className="avail-block-time tabular-nums">
-                              {formatTime(block.start)} - {formatTime(block.end)}
-                            </span>
-                          </button>
-                        </th>
-                      ) : null}
+                <tr key={block.id}>
+                  <th scope="row" className="avail-block-cell">
+                    <button
+                      type="button"
+                      className="avail-block-pill"
+                      data-active={rowActive}
+                      aria-pressed={rowActive}
+                      onClick={() => toggleMany(blockRowCells(block))}
+                      title={`تحديد أو إلغاء الفترة المزدوجة ${block.label} بالكامل`}
+                    >
+                      <span className="avail-block-label tabular-nums">{block.label}</span>
+                      <span className="avail-block-time tabular-nums">
+                        {formatTime(block.start)} - {formatTime(block.end)}
+                      </span>
+                    </button>
+                  </th>
 
-                      <th scope="row">
+                  {DAYS.map((d) => {
+                    const busyName = blockBusyName(d.index, block);
+                    const state = blockState(d.index, block);
+                    return (
+                      <td key={d.index}>
                         <button
                           type="button"
-                          className="avail-head"
-                          onClick={() => toggleMany(periodCells(p.id))}
-                          title={`تحديد أو إلغاء الحصة ${p.id} في كل الأيام`}
+                          className="cell"
+                          data-state={state}
+                          aria-pressed={state === 'free'}
+                          disabled={state === 'busy'}
+                          title={busyName ? `متعارض مع ${busyName}` : undefined}
+                          aria-label={`${d.label} فترة ${block.label}${busyName ? ` (مشغولة: ${busyName})` : ''}`}
+                          onClick={() => toggleBlock(d.index, block)}
                         >
-                          <span className="font-bold tabular-nums">{p.id}</span>
-                          <span className="avail-time tabular-nums">{formatTime(p.start)}</span>
+                          {state === 'busy' ? 'مشغول' : state === 'free' ? <IconCheck /> : ''}
                         </button>
-                      </th>
-
-                      {DAYS.map((d) => {
-                        const key = cellKey({ day: d.index, period: p.id });
-                        const busyName = busy.get(key);
-                        const state = busyName ? 'busy' : value.has(key) ? 'free' : 'idle';
-                        return (
-                          <td key={d.index}>
-                            <button
-                              type="button"
-                              className="cell"
-                              data-state={state}
-                              aria-pressed={state === 'free'}
-                              disabled={state === 'busy'}
-                              title={busyName ? `متعارض مع ${busyName}` : undefined}
-                              aria-label={`${d.label} فترة ${block.label} حصة ${p.id}${busyName ? ` (مشغولة: ${busyName})` : ''}`}
-                              onClick={() => toggleCell(d.index, p.id)}
-                            >
-                              {state === 'busy' ? 'مشغول' : state === 'free' ? <IconCheck /> : ''}
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </Fragment>
+                      </td>
+                    );
+                  })}
+                </tr>
               );
             })}
           </tbody>
         </table>
       </div>
-      <p className="field-hint mt-2">
-        يمكنك الضغط على الفترة المزدوجة (1-2، 3-4، 5-6، 7-8) لتحديد الحصتين معاً، أو اختيار يوم أو حصة منفردة. إذا لم تحدد أي وقت، ستُعامل جميع الأوقات كمتاحة.
+
+      <p className="field-hint mt-2.5">
+        اختر أوقات فراغك بالفترات المزدوجة (1-2، 3-4، 5-6، 7-8). إذا لم تحدد أي وقت، ستُعامل جميع الأوقات كمتاحة.
       </p>
     </div>
   );

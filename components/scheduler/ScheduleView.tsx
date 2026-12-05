@@ -10,10 +10,11 @@ import {
   KIND_LABEL,
   PERIOD_BLOCKS,
   dayLabel,
-  formatPeriodLabel,
+  doublePeriodRange,
+  formatDoublePeriodLabel,
   formatTime,
   getPeriodBlock,
-  periodRange,
+  groupPairedRecords,
 } from '@/lib/schedule';
 import { dropEnrollment } from '@/lib/services';
 import type { DB } from '@/lib/services';
@@ -26,14 +27,35 @@ type Props = {
   onGoBook: () => void;
 };
 
+type MergedScheduleEntry = MyScheduleRow & { enrollmentIds: string[] };
+
 export default function ScheduleView({ db, schedule, totalSubjects, onChanged, onGoBook }: Props) {
   const { push } = useToast();
-  const [target, setTarget] = useState<MyScheduleRow | null>(null);
+  const [target, setTarget] = useState<MergedScheduleEntry | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const mergedSchedule = useMemo<MergedScheduleEntry[]>(
+    () =>
+      groupPairedRecords(
+        schedule,
+        (row) => {
+          const bId = getPeriodBlock(row.period_no)?.id ?? String(row.period_no);
+          return `${row.day_no}|${bId}|${row.subject_name}|${row.kind}|${row.group_name}|${row.section_number ?? ''}|${row.staff_name}|${row.room}`;
+        },
+        (group) => {
+          const sorted = [...group].sort((a, b) => a.period_no - b.period_no);
+          return {
+            ...sorted[0],
+            enrollmentIds: sorted.map((x) => x.enrollment_id),
+          };
+        },
+      ),
+    [schedule],
+  );
+
   const byBlockDay = useMemo(() => {
-    const map = new Map<string, MyScheduleRow[]>();
-    for (const row of schedule) {
+    const map = new Map<string, MergedScheduleEntry[]>();
+    for (const row of mergedSchedule) {
       const block = getPeriodBlock(row.period_no);
       const blockId = block?.id ?? String(row.period_no);
       const key = `${row.day_no}-${blockId}`;
@@ -45,9 +67,9 @@ export default function ScheduleView({ db, schedule, totalSubjects, onChanged, o
       list.sort((a, b) => a.period_no - b.period_no);
     }
     return map;
-  }, [schedule]);
+  }, [mergedSchedule]);
 
-  if (schedule.length === 0) {
+  if (mergedSchedule.length === 0) {
     return (
       <section className="panel">
         <EmptyState
@@ -67,12 +89,13 @@ export default function ScheduleView({ db, schedule, totalSubjects, onChanged, o
     if (!target) return;
     setBusy(true);
     try {
-      const result = await dropEnrollment(db, target.enrollment_id);
-      if (result.ok) {
+      const outcomes = await Promise.all(target.enrollmentIds.map((id) => dropEnrollment(db, id)));
+      const failed = outcomes.find((r) => !r.ok);
+      if (!failed) {
         push({ tone: 'success', title: 'تم حذف المادة من جدولك', text: `${target.subject_name} · ${KIND_LABEL[target.kind]}` });
         await onChanged();
       } else {
-        push({ tone: 'error', title: 'تعذّر الحذف', text: result.message });
+        push({ tone: 'error', title: 'تعذّر الحذف', text: failed.message });
       }
     } finally {
       setBusy(false);
@@ -89,7 +112,7 @@ export default function ScheduleView({ db, schedule, totalSubjects, onChanged, o
           <div>
             <h2 className="panel-title !mb-0">جدولي الأسبوعي</h2>
             <p className="muted tabular-nums text-sm">
-              مسجل في {schedule.length} من {totalSlots} (محاضرات وسكاشن)
+              مسجل في {mergedSchedule.length} من {totalSlots} (محاضرات وسكاشن)
             </p>
           </div>
           <button type="button" className="btn btn-ghost btn-sm no-print" onClick={() => window.print()}>
@@ -98,7 +121,40 @@ export default function ScheduleView({ db, schedule, totalSubjects, onChanged, o
           </button>
         </div>
 
-        <div className="overflow-x-auto">
+        {/* عرض الموبايل: بطاقات يومية مرتبة بالفترات المزدوجة دون تمرير أفقي */}
+        <div className="flex flex-col gap-3 sm:hidden no-print">
+          {DAYS.map((d) => {
+            const dayItems = PERIOD_BLOCKS.flatMap((block) => {
+              const rows = byBlockDay.get(`${d.index}-${block.id}`) ?? [];
+              return rows.map((row) => ({ block, row }));
+            });
+            if (dayItems.length === 0) return null;
+            return (
+              <section key={d.index} className="avail-day-card" aria-label={`جدول يوم ${d.label}`}>
+                <div className="avail-day-head">
+                  <span className="font-bold text-slate-100">{d.label}</span>
+                  <span className="muted text-xs tabular-nums">{dayItems.length} حصص</span>
+                </div>
+                <div className="flex flex-col gap-2">
+                  {dayItems.map(({ block, row }) => (
+                    <div key={row.enrollment_id} className="week-entry" data-kind={row.kind}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-slate-100">{row.subject_name}</span>
+                        <KindBadge kind={row.kind} />
+                      </div>
+                      <small className="tabular-nums">
+                        فترة {block.label} ({formatTime(block.start)} - {formatTime(block.end)}) · {row.room} · {row.staff_name}
+                      </small>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+
+        {/* عرض الكمبيوتر والطباعة: مصفوفة الفترات المزدوجة */}
+        <div className="table-scroll hidden sm:block print-week-wrap">
           <table className="week-table">
             <thead>
               <tr>
@@ -134,7 +190,7 @@ export default function ScheduleView({ db, schedule, totalSubjects, onChanged, o
                               </span>
                             </div>
                             <small className="tabular-nums">
-                              حصة {row.period_no} · {row.room}
+                              {row.room} · {row.staff_name}
                             </small>
                           </div>
                         ))}
@@ -151,7 +207,7 @@ export default function ScheduleView({ db, schedule, totalSubjects, onChanged, o
       <section className="panel">
         <h2 className="panel-title">تفاصيل المواد المسجلة</h2>
         <ul className="flex flex-col gap-2.5">
-          {schedule.map((row) => (
+          {mergedSchedule.map((row) => (
             <li
               key={row.enrollment_id}
               className="row-interactive flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5"
@@ -163,7 +219,7 @@ export default function ScheduleView({ db, schedule, totalSubjects, onChanged, o
                   <KindBadge kind={row.kind} />
                 </div>
                 <p className="muted tabular-nums mt-1 text-sm">
-                  {dayLabel(row.day_no)} · {formatPeriodLabel(row.period_no)} ({periodRange(row.period_no)}) · {row.staff_name} · {row.room}
+                  {dayLabel(row.day_no)} · {formatDoublePeriodLabel(row.period_no)} ({doublePeriodRange(row.period_no)}) · {row.staff_name} · {row.room}
                 </p>
                 <p className="muted tabular-nums text-sm">
                   مجموعة {row.group_name}

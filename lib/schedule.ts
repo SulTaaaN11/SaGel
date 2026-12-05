@@ -44,8 +44,39 @@ export function formatPeriodLabel(period: number): string {
   return block ? `فترة ${block.label} (حصة ${period})` : `الفترة ${period}`;
 }
 
+export function formatDoublePeriodLabel(period: number): string {
+  const block = getPeriodBlock(period);
+  return block ? `فترة ${block.label}` : `الفترة ${period}`;
+}
+
+export function doublePeriodRange(period: number): string {
+  const block = getPeriodBlock(period);
+  return block ? periodBlockRange(block.id) : periodRange(period);
+}
+
 export function describeSlot(s: Pick<SuggestedSlotRow, 'day_no' | 'period_no' | 'staff_name' | 'room'>): string {
-  return `${dayLabel(s.day_no)} · ${formatPeriodLabel(s.period_no)} (${periodRange(s.period_no)}) · ${s.staff_name} · ${s.room}`;
+  return `${dayLabel(s.day_no)} · ${formatDoublePeriodLabel(s.period_no)} (${doublePeriodRange(s.period_no)}) · ${s.staff_name} · ${s.room}`;
+}
+
+/** تجميع السجلات المتجاورة ضمن نفس الفترة المزدوجة مع الحفاظ على ترتيب الظهور. */
+export function groupPairedRecords<T, M>(
+  items: readonly T[],
+  keyFn: (item: T) => string,
+  mergeFn: (group: T[]) => M,
+): M[] {
+  const buckets = new Map<string, T[]>();
+  const order: string[] = [];
+  for (const item of items) {
+    const key = keyFn(item);
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.push(item);
+    } else {
+      buckets.set(key, [item]);
+      order.push(key);
+    }
+  }
+  return order.map((key) => mergeFn(buckets.get(key)!));
 }
 
 /** حالة الميعاد للعرض العام (قائمة المواعيد ولوحة الإدارة). */

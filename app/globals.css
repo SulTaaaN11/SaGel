@@ -267,6 +267,8 @@ a {
   .subject-card:hover,
   .chip:hover,
   .tab:hover,
+  .avail-mobile-cell:hover:not(:disabled),
+  .avail-day-toggle:hover,
   .avail-block-pill:hover {
     border-color: var(--accent);
   }
@@ -771,15 +773,97 @@ select.input {
 }
 
 /* ---------- شبكة أوقات الفراغ بالفترات المزدوجة (1-2, 3-4, 5-6, 7-8) ---------- */
+.avail-mobile {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+}
+@media (min-width: 640px) {
+  .avail-mobile {
+    display: none;
+  }
+}
+.avail-day-card {
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgb(11 17 32 / 0.55);
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+.avail-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.avail-day-toggle {
+  min-height: 36px;
+  padding: 0 0.7rem;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--bg-elevated);
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: border-color 140ms var(--ease), background-color 140ms var(--ease);
+}
+.avail-mobile-cell {
+  min-height: 3.4rem;
+  padding: 0.55rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgb(17 26 46 / 0.72);
+  color: var(--text);
+  font-size: 0.84rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.2rem;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 140ms var(--ease),
+    border-color 140ms var(--ease),
+    transform 120ms var(--ease);
+}
+.avail-mobile-cell[data-state='free'] {
+  background: rgb(37 99 235 / 0.26);
+  border-color: var(--accent);
+  color: #f8fafc;
+}
+.avail-mobile-cell[data-state='busy'] {
+  cursor: not-allowed;
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 6px,
+    rgb(36 50 77 / 0.55) 6px 8px
+  );
+  color: var(--muted-ink);
+}
+.avail-mobile-cell svg,
+.cell svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+
 .avail-table,
 .week-table {
   width: 100%;
   border-collapse: separate;
-  border-spacing: 5px;
+  border-spacing: 6px;
   font-variant-numeric: tabular-nums;
 }
 .avail-table {
-  min-width: 40rem;
+  min-width: 34rem;
 }
 .avail-table th,
 .week-table th {
@@ -789,7 +873,7 @@ select.input {
 }
 .avail-block-cell {
   vertical-align: middle;
-  padding: 0.2rem;
+  padding: 0.15rem;
 }
 .avail-block-pill {
   display: flex;
@@ -797,9 +881,9 @@ select.input {
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-width: 5.5rem;
-  min-height: 5.6rem;
-  padding: 0.45rem 0.5rem;
+  min-width: 6.2rem;
+  min-height: 3.6rem;
+  padding: 0.45rem 0.6rem;
   border-radius: 12px;
   border: 1px solid var(--line-strong);
   background: var(--bg-elevated);
@@ -812,23 +896,29 @@ select.input {
     transform 120ms var(--ease);
 }
 .avail-block-pill[data-active='true'] {
-  background: rgb(37 99 235 / 0.2);
+  background: rgb(37 99 235 / 0.22);
   border-color: var(--accent);
 }
 .avail-block-label {
-  font-size: 0.92rem;
+  font-size: 0.94rem;
   font-weight: 700;
   color: #f8fafc;
 }
 .avail-block-time {
   font-size: 0.72rem;
   color: var(--muted-ink);
-  margin-top: 0.15rem;
+  margin-top: 0.12rem;
   direction: ltr;
 }
-.avail-table tr.is-block-end td,
-.avail-table tr.is-block-end th {
-  padding-bottom: 0.35rem;
+
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  padding-bottom: 6px;
 }
 
 .avail-head {
@@ -855,7 +945,7 @@ select.input {
 
 .cell {
   width: 100%;
-  min-height: var(--tap);
+  min-height: 3.6rem;
   min-width: var(--tap);
   display: inline-flex;
   align-items: center;
@@ -1365,6 +1455,10 @@ select.input {
   .admin-footer-margin,
   .toast-region {
     display: none !important;
+  }
+  .print-week-wrap {
+    display: block !important;
+    overflow: visible !important;
   }
   .panel,
   .week-table td,

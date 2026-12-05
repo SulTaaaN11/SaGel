@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import SmartSearchInput from '@/components/SmartSearchInput';
 import { EmptyState, ErrorState, Skeleton } from '@/components/ui';
 import type { SlotRow } from '@/lib/database.types';
-import { DAYS, PERIOD_BLOCKS, deriveSlotStatus, getPeriodBlock } from '@/lib/schedule';
+import { DAYS, PERIOD_BLOCKS, deriveSlotStatus, getPeriodBlock, groupPairedRecords } from '@/lib/schedule';
 import type { PeriodBlockId } from '@/lib/schedule';
 import { buildSearchSuggestions, matchesMultiFieldQuery, slotSearchFields } from '@/lib/search';
 import type { SearchSuggestion } from '@/lib/search';
@@ -58,9 +58,9 @@ export default function BrowsePanel({ db, catalog }: Props) {
     [query, catalog, rooms],
   );
 
-  const filtered = useMemo(() => {
+  const mergedSlots = useMemo(() => {
     if (!slots) return [];
-    return slots.filter((s) => {
+    const matched = slots.filter((s) => {
       if (subjectId && String(s.subject_id) !== subjectId) return false;
       if (groupId && String(s.group_id) !== groupId) return false;
       if (kind && s.kind !== kind) return false;
@@ -81,6 +81,28 @@ export default function BrowsePanel({ db, catalog }: Props) {
       }
       return true;
     });
+
+    const rank = (s: SlotRow) => {
+      const st = deriveSlotStatus(s);
+      return st === 'available' ? 0 : st === 'full' ? 1 : 2;
+    };
+
+    return groupPairedRecords(
+      matched,
+      (s) => {
+        const bId = getPeriodBlock(s.period)?.id ?? String(s.period);
+        return `${s.subject_id}|${s.kind}|${s.group_id}|${s.section_id ?? ''}|${s.staff_id}|${s.room}|${s.day}|${bId}`;
+      },
+      (group) => {
+        if (group.length === 1) return group[0];
+        const sorted = [...group].sort(
+          (a, b) => rank(a) - rank(b) || b.enrolled_count - a.enrolled_count || a.period - b.period,
+        );
+        const primary = sorted[0];
+        const earliestPeriod = Math.min(...group.map((x) => x.period));
+        return { ...primary, period: earliestPeriod };
+      },
+    );
   }, [slots, subjectId, groupId, kind, blockId, day, query, lookups]);
 
   const hasFilters = subjectId !== '' || groupId !== '' || kind !== '' || blockId !== '' || day !== null || query !== '';
@@ -251,7 +273,7 @@ export default function BrowsePanel({ db, catalog }: Props) {
           </div>
         ) : slots.length === 0 ? (
           <EmptyState title="لا توجد مواعيد مضافة حالياً" hint="يرجى إضافة المواعيد من لوحة الإدارة." />
-        ) : filtered.length === 0 ? (
+        ) : mergedSlots.length === 0 ? (
           <EmptyState
             title="لا توجد نتائج مطابقة للفلاتر الحالية"
             action={
@@ -264,9 +286,9 @@ export default function BrowsePanel({ db, catalog }: Props) {
           />
         ) : (
           <>
-            <p className="muted tabular-nums mb-3 text-sm">{filtered.length} ميعاد</p>
+            <p className="muted tabular-nums mb-3 text-sm">{mergedSlots.length} ميعاد</p>
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {filtered.slice(0, limit).map((s) => {
+              {mergedSlots.slice(0, limit).map((s) => {
                 const sectionNumber = s.section_id !== null ? lookups.sections.get(s.section_id) : undefined;
                 const status = deriveSlotStatus(s);
                 return (
@@ -294,7 +316,7 @@ export default function BrowsePanel({ db, catalog }: Props) {
                 );
               })}
             </div>
-            {filtered.length > limit ? (
+            {mergedSlots.length > limit ? (
               <div className="mt-4 text-center">
                 <button type="button" className="btn btn-ghost" onClick={() => setLimit((n) => n + PAGE_SIZE)}>
                   عرض المزيد
