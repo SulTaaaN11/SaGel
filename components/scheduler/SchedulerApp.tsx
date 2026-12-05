@@ -1,8 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { IconAcademicMark, IconBook, IconCalendar, IconList } from '@/components/Icons';
+import { IconAcademicMark, IconBook, IconCalendar, IconList, IconShare } from '@/components/Icons';
 import { useToast } from '@/components/ToastProvider';
 import { ErrorState, Skeleton } from '@/components/ui';
 import type { MyScheduleRow, StudentRow } from '@/lib/database.types';
@@ -117,7 +118,12 @@ export default function SchedulerApp() {
             تعديل البيانات
           </button>
         </div>
-      ) : null}
+      ) : (
+        <Link href="/share" className="btn btn-ghost btn-sm no-print">
+          <IconShare />
+          <span>شارك</span>
+        </Link>
+      )}
     </header>
   );
 
@@ -148,20 +154,26 @@ export default function SchedulerApp() {
   } else {
     body = (
       <>
-        <nav className="tabs no-print" role="tablist" aria-label="أقسام التطبيق">
-          <button type="button" role="tab" className="tab" aria-selected={tab === 'book'} onClick={() => setTab('book')}>
-            <IconBook />
-            <span>حجز مادة</span>
-          </button>
-          <button type="button" role="tab" className="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>
-            <IconCalendar />
-            <span>جدولي</span>
-            {schedule.length > 0 ? <span className="tab-count tabular-nums">{schedule.length}</span> : null}
-          </button>
-          <button type="button" role="tab" className="tab" aria-selected={tab === 'browse'} onClick={() => setTab('browse')}>
-            <IconList />
-            <span>كل المواعيد</span>
-          </button>
+        <nav className="tabs no-print" aria-label="أقسام التطبيق">
+          <div className="tabs-group" role="tablist" aria-label="أقسام الجدول">
+            <button type="button" role="tab" className="tab" aria-selected={tab === 'book'} onClick={() => setTab('book')}>
+              <IconBook />
+              <span>حجز مادة</span>
+            </button>
+            <button type="button" role="tab" className="tab" aria-selected={tab === 'mine'} onClick={() => setTab('mine')}>
+              <IconCalendar />
+              <span>جدولي</span>
+              {schedule.length > 0 ? <span className="tab-count tabular-nums">{schedule.length}</span> : null}
+            </button>
+            <button type="button" role="tab" className="tab" aria-selected={tab === 'browse'} onClick={() => setTab('browse')}>
+              <IconList />
+              <span>كل المواعيد</span>
+            </button>
+          </div>
+          <Link href="/share" className="tab">
+            <IconShare />
+            <span>شارك</span>
+          </Link>
         </nav>
 
         {tab === 'book' ? (

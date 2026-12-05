@@ -132,9 +132,6 @@ export default function AdminLoginForm({
         <h2 id={titleId} className="text-lg font-bold text-slate-100">
           دخول لوحة الإدارة
         </h2>
-        <p className="muted mt-1 text-xs">
-          بوابة إدارية محمية للتحكم في الجداول والسعات والصلاحيات
-        </p>
       </div>
 
       {isLocked ? (

@@ -231,48 +231,65 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
             }
           />
         ) : (
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
             {visibleSubjects.map((s) => {
               const lecture = schedule.some((r) => r.subject_name === s.name && r.kind === 'lecture');
               const section = schedule.some((r) => r.subject_name === s.name && r.kind === 'section');
+              const selected = subjectId === s.id;
               return (
                 <button
                   key={s.id}
                   type="button"
-                  className="choice"
-                  aria-pressed={subjectId === s.id}
+                  className="subject-card"
+                  aria-pressed={selected}
                   onClick={() => pickSubject(s.id)}
                 >
-                  <span className="font-semibold">{s.name}</span>
-                  <span className="flex items-center gap-1.5 text-xs">
-                    {lecture ? (
-                      <span className="kind-pill" data-kind="lecture">
-                        <IconCheck className="h-3 w-3" />
-                        محاضرة
-                      </span>
-                    ) : null}
-                    {section ? (
-                      <span className="kind-pill" data-kind="section">
-                        <IconCheck className="h-3 w-3" />
-                        سكشن
-                      </span>
-                    ) : null}
-                  </span>
+                  <div className="flex w-full items-start justify-between gap-2">
+                    <span className="subject-card-title">{s.name}</span>
+                    <span className="subject-card-dot" aria-hidden="true" />
+                  </div>
+                  <div className="subject-card-pills">
+                    <span
+                      className="subject-pill"
+                      data-kind="lecture"
+                      data-booked={lecture ? 'true' : 'false'}
+                      data-focused={selected && kind === 'lecture' ? 'true' : 'false'}
+                    >
+                      {lecture ? <IconCheck className="h-3 w-3 shrink-0" /> : null}
+                      <span>{KIND_LABEL.lecture}</span>
+                    </span>
+                    <span
+                      className="subject-pill"
+                      data-kind="section"
+                      data-booked={section ? 'true' : 'false'}
+                      data-focused={selected && kind === 'section' ? 'true' : 'false'}
+                    >
+                      {section ? <IconCheck className="h-3 w-3 shrink-0" /> : null}
+                      <span>{KIND_LABEL.section}</span>
+                    </span>
+                  </div>
                 </button>
               );
             })}
           </div>
         )}
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <span className="text-sm font-medium text-slate-200">نوع الحصة:</span>
-          <div className="seg" role="group" aria-label="نوع الميعاد">
-            {(['lecture', 'section'] as const).map((k) => (
-              <button key={k} type="button" data-kind={k} aria-pressed={kind === k} onClick={() => pickKind(k)}>
-                {KIND_LABEL[k]}
-              </button>
-            ))}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-3.5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-sm font-medium text-slate-200">نوع الحصة:</span>
+            <div className="seg" role="group" aria-label="نوع الميعاد">
+              {(['lecture', 'section'] as const).map((k) => (
+                <button key={k} type="button" data-kind={k} aria-pressed={kind === k} onClick={() => pickKind(k)}>
+                  {KIND_LABEL[k]}
+                </button>
+              ))}
+            </div>
           </div>
+          {subject ? (
+            <p className="muted text-xs sm:text-sm">
+              المحدد: <span className="font-semibold text-slate-100">{subject.name}</span> · {KIND_LABEL[kind]}
+            </p>
+          ) : null}
         </div>
       </section>
 
