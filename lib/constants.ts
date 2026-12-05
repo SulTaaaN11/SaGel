@@ -7,6 +7,37 @@ import type { SlotKind, SlotStatus, Tier } from '@/lib/database.types';
 
 export const DEFAULT_CAPACITY = 250;
 
+export const UNIVERSITY_CODE_LENGTH = 9;
+export const UNIVERSITY_CODE_RE = /^\d{9}$/;
+
+export function normalizeCodeDigits(input: string): string {
+  const arabicIndic = '٠١٢٣٤٥٦٧٨٩';
+  const extended = '۰۱۲۳۴۵۶۷۸۹';
+  return Array.from(input.trim(), (ch) => {
+    const i1 = arabicIndic.indexOf(ch);
+    if (i1 !== -1) return String(i1);
+    const i2 = extended.indexOf(ch);
+    if (i2 !== -1) return String(i2);
+    return ch;
+  }).join('');
+}
+
+export function validateUniversityCode(
+  raw: string,
+): { ok: true; value: string } | { ok: false; message: string } {
+  const value = normalizeCodeDigits(raw);
+  if (!value) {
+    return { ok: false, message: 'يرجى إدخال الكود الجامعي المكون من 9 أرقام.' };
+  }
+  if (!/^\d+$/.test(value)) {
+    return { ok: false, message: 'الكود الجامعي يجب أن يحتوي على أرقام فقط دون حروف أو مسافات.' };
+  }
+  if (value.length !== UNIVERSITY_CODE_LENGTH) {
+    return { ok: false, message: 'الكود الجامعي يجب أن يتكون من 9 أرقام بالضبط (لا أقل ولا أكثر).' };
+  }
+  return { ok: true, value };
+}
+
 // ---------- الأيام (0=السبت ... 5=الخميس، مطابق لعمود slots.day) ----------
 export const DAYS = [
   { index: 0, label: 'السبت', short: 'سبت' },

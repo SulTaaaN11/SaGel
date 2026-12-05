@@ -1,4 +1,5 @@
 import type { MyScheduleRow, StudentRow } from '@/lib/database.types';
+import { validateUniversityCode } from '@/lib/constants';
 import { toServiceError } from './errors';
 import { parseDropResult, parseRegisterResult } from './parse';
 import { ensureSession } from './session';
@@ -13,6 +14,11 @@ export type RegisterInput = {
 
 /** تسجيل/تحديث بيانات الطالب (يبدأ جلسة مجهولة لو مفيش). */
 export async function registerStudent(db: DB, input: RegisterInput): Promise<RegisterResult> {
+  const codeCheck = validateUniversityCode(input.universityCode);
+  if (!codeCheck.ok) {
+    return { ok: false, code: 'INVALID_DATA', message: codeCheck.message };
+  }
+
   try {
     await ensureSession(db);
   } catch (err) {
@@ -21,7 +27,7 @@ export async function registerStudent(db: DB, input: RegisterInput): Promise<Reg
 
   const { data, error } = await db.rpc('register_student', {
     p_full_name: input.fullName,
-    p_code: input.universityCode,
+    p_code: codeCheck.value,
     p_group_id: input.groupId,
     p_section_id: input.sectionId,
   });

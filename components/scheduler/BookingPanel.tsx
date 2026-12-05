@@ -231,7 +231,7 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
             }
           />
         ) : (
-          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3 lg:grid-cols-5">
+          <div className="subject-grid">
             {visibleSubjects.map((s) => {
               const lecture = schedule.some((r) => r.subject_name === s.name && r.kind === 'lecture');
               const section = schedule.some((r) => r.subject_name === s.name && r.kind === 'section');

@@ -102,11 +102,11 @@ export default function AdminGate() {
           onClick={openGate}
           aria-haspopup="dialog"
           aria-expanded={open}
-          aria-label="بوابة الإدارة"
-          title="بوابة الإدارة"
+          aria-label="Admin"
+          title="Admin"
         >
-          <IconLock className="h-3.5 w-3.5" />
-          <span>إدارة</span>
+          <IconLock width={14} height={14} className="h-3.5 w-3.5" />
+          <span>Admin</span>
         </button>
       </footer>
 

@@ -5,6 +5,7 @@ import type { FormEvent } from 'react';
 import { IconAcademicMark } from '@/components/Icons';
 import { useToast } from '@/components/ToastProvider';
 import { Field } from '@/components/ui';
+import { normalizeCodeDigits, validateUniversityCode } from '@/lib/constants';
 import type { StudentRow } from '@/lib/database.types';
 import { registerStudent } from '@/lib/services';
 import type { Catalog, DB } from '@/lib/services';
@@ -32,14 +33,22 @@ export default function RegistrationForm({ db, catalog, initial, onDone, onCance
   );
 
   const trimmedName = fullName.trim();
-  const trimmedCode = code.trim();
-  const valid = trimmedName.length >= 3 && trimmedCode.length >= 3 && groupId !== '' && sectionId !== '';
+  const normalizedCode = normalizeCodeDigits(code);
+  const codeCheck = validateUniversityCode(code);
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (busy) return;
-    if (!valid) {
-      setError('يرجى استكمال الكود الجامعي والاسم بالكامل والمجموعة والسكشن بشكل صحيح.');
+    if (!codeCheck.ok) {
+      setError(codeCheck.message);
+      return;
+    }
+    if (trimmedName.length < 3) {
+      setError('يرجى إدخال الاسم بالكامل (3 أحرف على الأقل).');
+      return;
+    }
+    if (groupId === '' || sectionId === '') {
+      setError('يرجى اختيار المجموعة والسكشن.');
       return;
     }
 
@@ -49,7 +58,7 @@ export default function RegistrationForm({ db, catalog, initial, onDone, onCance
     try {
       const result = await registerStudent(db, {
         fullName: trimmedName,
-        universityCode: trimmedCode,
+        universityCode: codeCheck.value,
         groupId: Number(groupId),
         sectionId: Number(sectionId),
       });
@@ -91,16 +100,24 @@ export default function RegistrationForm({ db, catalog, initial, onDone, onCance
       ) : (
         <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="الكود الجامعي" hint="أرقام فقط (3 أرقام على الأقل).">
+            <Field
+              label="الكود الجامعي"
+              hint={`9 أرقام بالضبط (مثال: 202600001)${normalizedCode.length > 0 ? ` — المُدخل: ${normalizedCode.length}/9` : ''}`}
+            >
               <input
                 className="input tabular-nums"
                 dir="ltr"
                 inputMode="numeric"
+                pattern="\d{9}"
                 value={code}
-                onChange={(e) => setCode(e.target.value)}
+                onChange={(e) => {
+                  setCode(e.target.value);
+                  setError(null);
+                }}
                 autoComplete="off"
-                placeholder="20260001"
-                maxLength={30}
+                placeholder="202600001"
+                minLength={9}
+                maxLength={20}
                 required
               />
             </Field>
@@ -173,7 +190,7 @@ export default function RegistrationForm({ db, catalog, initial, onDone, onCance
                 إلغاء
               </button>
             ) : null}
-            <button type="submit" className="btn flex-1" disabled={!valid || busy}>
+            <button type="submit" className="btn flex-1" disabled={busy}>
               {busy ? 'جارٍ الحفظ…' : initial ? 'حفظ التعديلات' : 'دخول ومتابعة التسكين'}
             </button>
           </div>
