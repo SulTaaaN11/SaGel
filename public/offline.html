@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#0B1120" />
+    <title>SaGel — غير متصل بالإنترنت</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: grid;
+        place-items: center;
+        padding: 1.5rem;
+        background:
+          radial-gradient(48rem 26rem at 50% 25%, rgba(37, 99, 235, 0.16), transparent 65%),
+          #0B1120;
+        color: #e2e8f0;
+        font-family: system-ui, -apple-system, 'Segoe UI', Tahoma, sans-serif;
+      }
+      .card {
+        width: min(420px, 100%);
+        padding: 2rem 1.5rem;
+        border-radius: 20px;
+        background: rgba(17, 26, 46, 0.92);
+        border: 1px solid #24324d;
+        text-align: center;
+        box-shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.85);
+      }
+      .logo {
+        width: 92px;
+        height: 92px;
+        margin: 0 auto 1.1rem;
+        border-radius: 22px;
+        display: block;
+      }
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: 1.25rem;
+        color: #f8fafc;
+      }
+      p {
+        margin: 0 0 1.4rem;
+        font-size: 0.94rem;
+        line-height: 1.7;
+        color: #94a3b8;
+      }
+      button {
+        min-height: 44px;
+        padding: 0 1.4rem;
+        border: 1px solid rgba(96, 165, 250, 0.45);
+        border-radius: 12px;
+        background: #2563eb;
+        color: #f8fafc;
+        font-size: 0.95rem;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button:active {
+        transform: scale(0.98);
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <img class="logo" src="/icons/icon-192.png" alt="شعار SaGel" width="92" height="92" />
+      <h1>لا يوجد اتصال بالإنترنت حالياً</h1>
+      <p>يحتاج تطبيق <strong>SaGel</strong> لاتصال نشط لضمان تحديث الجداول والمقاعد والصلاحيات لحظياً.</p>
+      <button type="button" onclick="window.location.reload()">إعادة المحاولة</button>
+    </main>
+  </body>
+</html>

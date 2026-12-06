@@ -35,7 +35,7 @@ export default function DoctorPage() {
         minHeight: "100vh",
         backgroundColor: "#090c14",
         color: "#f1f5f9",
-        padding: "36px 18px",
+        padding: "36px 18px calc(92px + env(safe-area-inset-bottom))",
         fontFamily: "inherit",
       }}
     >

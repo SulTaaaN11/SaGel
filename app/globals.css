@@ -122,6 +122,12 @@ a {
   border: 1px solid rgb(96 165 250 / 0.45);
   color: var(--accent);
   flex-shrink: 0;
+  overflow: hidden;
+}
+.brand-mark-img {
+  background: #0b1120;
+  border-color: rgb(96 165 250 / 0.5);
+  box-shadow: 0 0 18px -6px rgb(37 99 235 / 0.7);
 }
 
 .student-pill {
@@ -1324,9 +1330,14 @@ select.input {
   width: 100%;
   max-width: 74rem;
   margin-inline: auto;
-  padding: 0 1rem 1.25rem;
+  padding: 0 1rem calc(6.25rem + env(safe-area-inset-bottom));
   display: flex;
   justify-content: flex-end;
+}
+@media (min-width: 768px) {
+  .admin-footer-margin {
+    padding: 0 1rem 1.75rem;
+  }
 }
 
 .admin-trigger {
@@ -1977,6 +1988,255 @@ select.input {
   .week-entry small,
   .muted {
     color: #334155 !important;
+  }
+}
+
+/* ---------- شاشة الفتح الترحيبية SaGel (2.75 ثانية كحد أقصى بدون حجب) ---------- */
+.sagel-splash-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  touch-action: none;
+  background:
+    radial-gradient(44rem 24rem at 50% 48%, rgb(37 99 235 / 0.16), transparent 64%),
+    #0b1120;
+  animation: sagel-overlay-exit 550ms var(--ease) 2200ms both;
+}
+.sagel-splash-overlay[data-closing='true'] {
+  pointer-events: none;
+}
+.sagel-splash-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(86vw, 290px);
+  height: min(86vw, 290px);
+}
+.sagel-splash-aura {
+  position: absolute;
+  width: min(76vw, 270px);
+  height: min(76vw, 270px);
+  border-radius: 999px;
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    rgb(96 165 250 / 0.56) 0%,
+    rgb(37 99 235 / 0.4) 36%,
+    rgb(45 212 191 / 0.22) 60%,
+    transparent 76%
+  );
+  will-change: transform, opacity;
+  animation: sagel-aura-in-burst 2750ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.sagel-splash-ring {
+  position: absolute;
+  width: min(68vw, 236px);
+  height: min(68vw, 236px);
+  border-radius: 999px;
+  border: 1.5px solid rgb(96 165 250 / 0.45);
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: sagel-ring-shock 1400ms cubic-bezier(0.16, 1, 0.3, 1) 560ms both;
+}
+.sagel-letters-spin {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.04em;
+  user-select: none;
+  will-change: transform, opacity;
+  animation: sagel-spin-morph 680ms cubic-bezier(0.42, 0, 0.2, 1) 640ms both;
+}
+.sagel-letter {
+  display: inline-block;
+  font-size: clamp(2.85rem, 9vw, 4.35rem);
+  font-weight: 800;
+  line-height: 1;
+  color: #f8fafc;
+  text-shadow:
+    0 0 22px rgb(96 165 250 / 0.58),
+    0 2px 12px rgb(11 17 32 / 0.85);
+  will-change: transform, opacity;
+}
+.sagel-letter-1 {
+  animation: sagel-fly-1 460ms cubic-bezier(0.2, 1.28, 0.34, 1) 0ms both;
+}
+.sagel-letter-2 {
+  animation: sagel-fly-2 460ms cubic-bezier(0.2, 1.28, 0.34, 1) 45ms both;
+}
+.sagel-letter-3 {
+  animation: sagel-fly-3 460ms cubic-bezier(0.2, 1.28, 0.34, 1) 90ms both;
+}
+.sagel-letter-4 {
+  animation: sagel-fly-4 460ms cubic-bezier(0.2, 1.28, 0.34, 1) 135ms both;
+}
+.sagel-letter-5 {
+  animation: sagel-fly-5 460ms cubic-bezier(0.2, 1.28, 0.34, 1) 180ms both;
+}
+.sagel-logo-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: sagel-logo-emerge 1550ms cubic-bezier(0.22, 1, 0.36, 1) 960ms both;
+}
+.sagel-splash-logo {
+  width: clamp(186px, 48vw, 236px);
+  height: clamp(186px, 48vw, 236px);
+  object-fit: contain;
+  -webkit-mask-image: radial-gradient(circle, #000 54%, transparent 72%);
+  mask-image: radial-gradient(circle, #000 54%, transparent 72%);
+}
+.sagel-splash-skip {
+  position: fixed;
+  bottom: max(1.35rem, env(safe-area-inset-bottom));
+  inset-inline-end: max(1.25rem, env(safe-area-inset-right));
+  min-height: 36px;
+  padding: 0 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgb(148 163 184 / 0.24);
+  background: rgb(15 23 42 / 0.72);
+  color: #cbd5e1;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+@keyframes sagel-fly-1 {
+  from {
+    opacity: 0;
+    transform: translate3d(-145px, -110px, 0) scale(1.42) rotate(-18deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+@keyframes sagel-fly-2 {
+  from {
+    opacity: 0;
+    transform: translate3d(125px, -130px, 0) scale(1.36) rotate(16deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+@keyframes sagel-fly-3 {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 145px, 0) scale(1.52) rotate(-8deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+@keyframes sagel-fly-4 {
+  from {
+    opacity: 0;
+    transform: translate3d(-130px, 120px, 0) scale(1.36) rotate(15deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+@keyframes sagel-fly-5 {
+  from {
+    opacity: 0;
+    transform: translate3d(160px, 42px, 0) scale(1.42) rotate(18deg);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+  }
+}
+@keyframes sagel-spin-morph {
+  0% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  45% {
+    opacity: 0.94;
+    transform: scale(0.92) rotate(360deg);
+  }
+  88% {
+    opacity: 0.2;
+    transform: scale(0.76) rotate(680deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(0.62) rotate(720deg);
+  }
+}
+@keyframes sagel-logo-emerge {
+  0% {
+    opacity: 0;
+    transform: scale(0.58) rotate(-180deg);
+  }
+  28% {
+    opacity: 1;
+    transform: scale(1.06) rotate(0deg);
+  }
+  72% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.42) rotate(0deg);
+  }
+}
+@keyframes sagel-aura-in-burst {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+  }
+  24% {
+    opacity: 0.95;
+    transform: scale(1.06);
+  }
+  52% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  75% {
+    opacity: 0.92;
+    transform: scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(3.5);
+  }
+}
+@keyframes sagel-ring-shock {
+  0% {
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  18% {
+    opacity: 0.85;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.15);
+  }
+}
+@keyframes sagel-overlay-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
   }
 }
 

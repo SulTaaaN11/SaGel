@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { IconAcademicMark, IconBook, IconCalendar, IconList, IconShare } from '@/components/Icons';
+import { IconBook, IconCalendar, IconList, IconShare } from '@/components/Icons';
 import { useToast } from '@/components/ToastProvider';
 import { ErrorState, Skeleton } from '@/components/ui';
 import type { MyScheduleRow, StudentRow } from '@/lib/database.types';
@@ -235,8 +235,8 @@ export default function SchedulerApp() {
   const header = (
     <header className="app-header no-print">
       <div className="flex items-center gap-3">
-        <span className="brand-mark" aria-hidden="true">
-          <IconAcademicMark />
+        <span className="brand-mark brand-mark-img" aria-hidden="true">
+          <img src="/icons/icon-192.png" alt="" width={42} height={42} className="h-full w-full object-cover" />
         </span>
         <div>
           <h1 className="text-lg font-bold leading-tight text-slate-100">جداول الفرقة الأولى</h1>
