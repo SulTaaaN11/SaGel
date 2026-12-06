@@ -3,11 +3,27 @@ import { NextResponse } from 'next/server';
 import { describeDbError } from '@/lib/admin-errors';
 import { getAdminClient } from '@/lib/supabase/admin';
 
+const MAX_JSON_BODY_BYTES = 64 * 1024;
+
 export async function readJsonBody(
   req: Request,
 ): Promise<{ ok: true; body: unknown } | { ok: false; response: NextResponse }> {
+  const lenRaw = req.headers.get('content-length');
+  if (lenRaw && Number(lenRaw) > MAX_JSON_BODY_BYTES) {
+    return {
+      ok: false,
+      response: NextResponse.json({ ok: false, message: 'حجم البيانات المرسلة أكبر من الحد المسموح.' }, { status: 413 }),
+    };
+  }
   try {
-    return { ok: true, body: await req.json() };
+    const raw = await req.text();
+    if (Buffer.byteLength(raw, 'utf8') > MAX_JSON_BODY_BYTES) {
+      return {
+        ok: false,
+        response: NextResponse.json({ ok: false, message: 'حجم البيانات المرسلة أكبر من الحد المسموح.' }, { status: 413 }),
+      };
+    }
+    return { ok: true, body: JSON.parse(raw) };
   } catch {
     return { ok: false, response: NextResponse.json({ ok: false, message: 'طلب JSON غير صالح.' }, { status: 400 }) };
   }

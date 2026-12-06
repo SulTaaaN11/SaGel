@@ -79,11 +79,20 @@ export type StudentCredentialRow = {
   student_id: string;
   university_code: string;
   password_hash: string | null;
+  reset_token_hash: string | null;
+  reset_token_expires_at: string | null;
   session_version: number;
   failed_attempts: number;
   first_failed_at: string | null;
   locked_until: string | null;
   password_updated_at: string | null;
+  updated_at: string;
+};
+export type ApiRateLimitRow = {
+  rate_key: string;
+  attempts: number;
+  window_start: string;
+  locked_until: string | null;
   updated_at: string;
 };
 export type SultexDailyUsageRow = {
@@ -224,11 +233,23 @@ export type Database = {
           student_id: string;
           university_code: string;
           password_hash?: string | null;
+          reset_token_hash?: string | null;
+          reset_token_expires_at?: string | null;
           session_version?: number;
           failed_attempts?: number;
           first_failed_at?: string | null;
           locked_until?: string | null;
           password_updated_at?: string | null;
+          updated_at?: string;
+        }
+      >;
+      api_rate_limits: Table<
+        ApiRateLimitRow,
+        {
+          rate_key: string;
+          attempts?: number;
+          window_start?: string;
+          locked_until?: string | null;
           updated_at?: string;
         }
       >;
@@ -282,6 +303,10 @@ export type Database = {
       admin_swap_slots: { Args: { p_slot_a: string; p_slot_b: string }; Returns: Json };
       sultex_consume_quota: {
         Args: { p_university_code: string; p_usage_date: string; p_daily_limit?: number };
+        Returns: Json;
+      };
+      consume_rate_limit: {
+        Args: { p_key: string; p_max: number; p_window_seconds: number; p_lock_seconds?: number };
         Returns: Json;
       };
     };

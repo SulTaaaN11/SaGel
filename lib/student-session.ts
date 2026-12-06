@@ -3,6 +3,9 @@
 
 export const STUDENT_COOKIE = 'st_session';
 export const STUDENT_SESSION_TTL = 60 * 60 * 24 * 30; // 30 يوماً
+export const DEVICE_COOKIE = 'st_dev';
+export const DEVICE_COOKIE_TTL = 60 * 60 * 24 * 365; // سنة واحدة
+export const DEVICE_MAX_ACCOUNTS = 3;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const enc = new TextEncoder();
@@ -65,4 +68,41 @@ export async function verifyStudentToken(
   if (!constantTimeEqual(sig, expected)) return null;
 
   return { studentId, sessionVersion, exp };
+}
+
+export type VerifiedDeviceToken = {
+  deviceId: string;
+  exp: number;
+};
+
+export async function createDeviceToken(
+  secret: string,
+  deviceId: string,
+  ttlSeconds = DEVICE_COOKIE_TTL,
+): Promise<string> {
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const payload = `dev.${deviceId}.${exp}`;
+  const sig = await sign(secret, payload);
+  return `${deviceId}.${exp}.${sig}`;
+}
+
+export async function verifyDeviceToken(
+  token: string | undefined,
+  secret: string,
+): Promise<VerifiedDeviceToken | null> {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+
+  const [deviceId, expRaw, sig] = parts;
+  const exp = Number(expRaw);
+
+  if (!UUID_RE.test(deviceId)) return null;
+  if (!Number.isInteger(exp) || exp <= Math.floor(Date.now() / 1000)) return null;
+  if (!sig) return null;
+
+  const expected = await sign(secret, `dev.${deviceId}.${exp}`);
+  if (!constantTimeEqual(sig, expected)) return null;
+
+  return { deviceId, exp };
 }

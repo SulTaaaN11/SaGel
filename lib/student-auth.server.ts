@@ -1,12 +1,23 @@
 import 'server-only';
-import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
+import { extractTrustedClientIp } from '@/lib/admin-security';
 import type { Database, MyScheduleRow, StudentRow } from '@/lib/database.types';
 import { publicEnv } from '@/lib/env';
 import { getStudentSessionSecret } from '@/lib/env.server';
-import { createStudentToken, STUDENT_COOKIE, STUDENT_SESSION_TTL, verifyStudentToken } from '@/lib/student-session';
+import {
+  createDeviceToken,
+  createStudentToken,
+  DEVICE_COOKIE,
+  DEVICE_COOKIE_TTL,
+  DEVICE_MAX_ACCOUNTS,
+  STUDENT_COOKIE,
+  STUDENT_SESSION_TTL,
+  verifyDeviceToken,
+  verifyStudentToken,
+} from '@/lib/student-session';
 import { getAdminClient } from '@/lib/supabase/admin';
 
 const SCRYPT_N = 16384;
@@ -34,6 +45,216 @@ export async function hashStudentPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString('hex');
   const key = await deriveScrypt(password, salt, SCRYPT_N, SCRYPT_R, SCRYPT_P);
   return `scrypt$${SCRYPT_N}$${SCRYPT_R}$${SCRYPT_P}$${salt}$${key.toString('hex')}`;
+}
+
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789@#$%';
+
+/** توليد كود استعادة عشوائي لمرة واحدة من 8 خانات إنجليزية عند تصفير كلمة السر من الأدمن. */
+export function generateOneTimeRecoveryCode(): string {
+  const bytes = randomBytes(8);
+  let out = '';
+  for (let i = 0; i < 8; i += 1) {
+    out += RECOVERY_ALPHABET[bytes[i] % RECOVERY_ALPHABET.length];
+  }
+  return out;
+}
+
+type EndpointRateBucket = { attempts: number; windowStart: number; lockedUntil: number | null };
+const memoryEndpointRateLimits = new Map<string, EndpointRateBucket>();
+
+/** محدد معدل طلبات مشترك عبر Postgres مع مسار احتياطي في الذاكرة قبل تطبيق migration-007. */
+export async function consumeEndpointRateLimit(args: {
+  key: string;
+  max: number;
+  windowSeconds: number;
+  lockSeconds?: number;
+}): Promise<{ allowed: boolean; retryAfter: number; attempts: number; remaining: number }> {
+  try {
+    const db = getAdminClient();
+    const { data, error } = await db.rpc('consume_rate_limit', {
+      p_key: args.key,
+      p_max: args.max,
+      p_window_seconds: args.windowSeconds,
+      p_lock_seconds: args.lockSeconds ?? 0,
+    });
+    if (!error && data && typeof data === 'object' && !Array.isArray(data)) {
+      const rec = data as Record<string, unknown>;
+      return {
+        allowed: rec.allowed === true,
+        retryAfter: typeof rec.retry_after === 'number' ? Math.max(0, Math.ceil(rec.retry_after)) : 0,
+        attempts: typeof rec.attempts === 'number' ? Math.max(0, rec.attempts) : 0,
+        remaining: typeof rec.remaining === 'number' ? Math.max(0, rec.remaining) : 0,
+      };
+    }
+  } catch {
+    // السقوط الآمن للمحدد في الذاكرة
+  }
+
+  const now = Date.now();
+  const winMs = Math.max(1000, args.windowSeconds * 1000);
+  const lockMs = Math.max(0, (args.lockSeconds ?? 0) * 1000);
+  const prev = memoryEndpointRateLimits.get(args.key);
+
+  if (prev?.lockedUntil && prev.lockedUntil > now) {
+    return {
+      allowed: false,
+      retryAfter: Math.max(1, Math.ceil((prev.lockedUntil - now) / 1000)),
+      attempts: prev.attempts,
+      remaining: 0,
+    };
+  }
+  if (!prev || (prev.lockedUntil && prev.lockedUntil <= now) || now - prev.windowStart > winMs) {
+    memoryEndpointRateLimits.set(args.key, { attempts: 1, windowStart: now, lockedUntil: null });
+    return { allowed: true, retryAfter: 0, attempts: 1, remaining: Math.max(0, args.max - 1) };
+  }
+  if (prev.attempts >= args.max) {
+    const nextLocked = lockMs > 0 ? now + lockMs : prev.windowStart + winMs;
+    if (lockMs > 0) prev.lockedUntil = nextLocked;
+    return {
+      allowed: false,
+      retryAfter: Math.max(1, Math.ceil((nextLocked - now) / 1000)),
+      attempts: prev.attempts,
+      remaining: 0,
+    };
+  }
+  prev.attempts += 1;
+  return {
+    allowed: true,
+    retryAfter: 0,
+    attempts: prev.attempts,
+    remaining: Math.max(0, args.max - prev.attempts),
+  };
+}
+
+const DEVICE_QUOTA_WINDOW_SECONDS = 365 * 24 * 60 * 60;
+
+export type DeviceContext = {
+  deviceId: string;
+  hadValidCookie: boolean;
+  cookieRateKey: string;
+  hwRateKey: string;
+};
+
+function hashDeviceKey(prefix: 'ck' | 'hw', raw: string): string {
+  const pepper = getStudentSessionSecret() ?? process.env.ADMIN_SESSION_SECRET ?? 'sagel-device-pepper';
+  const digest = createHash('sha256').update(`${pepper}|${prefix}|${raw}`).digest('hex').slice(0, 28);
+  return `dev_reg:${prefix}:${digest}`;
+}
+
+export async function resolveDeviceContext(req?: Request): Promise<DeviceContext> {
+  const secret = getStudentSessionSecret();
+  let deviceId: string | null = null;
+  let hadValidCookie = false;
+
+  if (secret) {
+    const rawCookie = (await cookies()).get(DEVICE_COOKIE)?.value;
+    const parsed = await verifyDeviceToken(rawCookie, secret);
+    if (parsed) {
+      deviceId = parsed.deviceId;
+      hadValidCookie = true;
+    }
+  }
+  if (!deviceId) {
+    deviceId = randomUUID();
+  }
+
+  const ip = extractTrustedClientIp(req);
+  const ua = (req?.headers?.get('user-agent') ?? 'unknown').trim().toLowerCase().slice(0, 140);
+
+  return {
+    deviceId,
+    hadValidCookie,
+    cookieRateKey: hashDeviceKey('ck', deviceId),
+    hwRateKey: hashDeviceKey('hw', `${ip}|${ua}`),
+  };
+}
+
+export async function attachDeviceCookieIfNeeded(res: NextResponse, ctx: DeviceContext): Promise<void> {
+  if (ctx.hadValidCookie) return;
+  const secret = getStudentSessionSecret();
+  if (!secret) return;
+  const token = await createDeviceToken(secret, ctx.deviceId, DEVICE_COOKIE_TTL);
+  res.cookies.set({
+    name: DEVICE_COOKIE,
+    value: token,
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: DEVICE_COOKIE_TTL,
+  });
+}
+
+async function decrementDeviceRateKey(rateKey: string): Promise<void> {
+  const mem = memoryEndpointRateLimits.get(rateKey);
+  if (mem && mem.attempts > 0) {
+    mem.attempts -= 1;
+    mem.lockedUntil = null;
+  }
+  try {
+    const db = getAdminClient();
+    const { data } = await db.from('api_rate_limits').select('attempts').eq('rate_key', rateKey).maybeSingle();
+    if (data && typeof data.attempts === 'number' && data.attempts > 0) {
+      await db
+        .from('api_rate_limits')
+        .update({ attempts: data.attempts - 1, locked_until: null, updated_at: new Date().toISOString() })
+        .eq('rate_key', rateKey);
+    }
+  } catch {
+    // تجاهل آمن عند تعذر التراجع في قاعدة البيانات
+  }
+}
+
+export async function consumeDeviceRegistrationSlot(
+  ctx: DeviceContext,
+): Promise<{ allowed: boolean; count: number; consumedKeys: string[] }> {
+  const ck = await consumeEndpointRateLimit({
+    key: ctx.cookieRateKey,
+    max: DEVICE_MAX_ACCOUNTS,
+    windowSeconds: DEVICE_QUOTA_WINDOW_SECONDS,
+    lockSeconds: 0,
+  });
+  if (!ck.allowed) {
+    return { allowed: false, count: ck.attempts, consumedKeys: [] };
+  }
+
+  const hw = await consumeEndpointRateLimit({
+    key: ctx.hwRateKey,
+    max: DEVICE_MAX_ACCOUNTS,
+    windowSeconds: DEVICE_QUOTA_WINDOW_SECONDS,
+    lockSeconds: 0,
+  });
+  if (!hw.allowed) {
+    await decrementDeviceRateKey(ctx.cookieRateKey);
+    return { allowed: false, count: hw.attempts, consumedKeys: [] };
+  }
+
+  return {
+    allowed: true,
+    count: Math.max(ck.attempts, hw.attempts),
+    consumedKeys: [ctx.cookieRateKey, ctx.hwRateKey],
+  };
+}
+
+export async function rollbackDeviceRegistrationSlot(consumedKeys: readonly string[]): Promise<void> {
+  for (const key of consumedKeys) {
+    await decrementDeviceRateKey(key);
+  }
+}
+
+export async function resetDeviceRateCounters(rateKeys: readonly string[]): Promise<void> {
+  const uniqueKeys = Array.from(new Set(rateKeys.filter((k) => typeof k === 'string' && k.startsWith('dev_reg:'))));
+  for (const k of uniqueKeys) {
+    memoryEndpointRateLimits.delete(k);
+  }
+  if (uniqueKeys.length === 0) return;
+
+  const db = getAdminClient();
+  const nowIso = new Date().toISOString();
+  await db
+    .from('api_rate_limits')
+    .update({ attempts: 0, locked_until: null, window_start: nowIso, updated_at: nowIso })
+    .in('rate_key', uniqueKeys);
 }
 
 export async function verifyStudentPassword(password: string, storedHash: string): Promise<boolean> {

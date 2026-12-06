@@ -23,7 +23,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const outcome = await handleSulTeXChatMessage(body.message);
+    const outcome = await handleSulTeXChatMessage(body.message, req);
     return NextResponse.json(outcome.body, {
       status: outcome.status,
       headers: { 'Cache-Control': 'no-store' },

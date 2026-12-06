@@ -1,14 +1,18 @@
 import { NextResponse } from 'next/server';
 import { isSchemaFeatureMissing, readJsonBody } from '@/lib/admin-api-helpers';
 import { isSameOriginRequest } from '@/lib/admin-guard';
+import { deriveClientKey } from '@/lib/admin-security';
 import { getStudentSessionSecret } from '@/lib/env.server';
 import {
+  attachDeviceCookieIfNeeded,
   attachSupabaseUserSession,
   checkCredentialCooldown,
   clearStudentFailures,
+  consumeEndpointRateLimit,
   fetchSafeStudentBundle,
   issueStudentSessionCookie,
   recordStudentFailure,
+  resolveDeviceContext,
   verifyStudentPassword,
 } from '@/lib/student-auth.server';
 import {
@@ -31,6 +35,26 @@ export async function POST(req: Request) {
   if (!secret) {
     return NextResponse.json({ ok: false, message: 'إعدادات أمان الجلسة على الخادم غير مكتملة.' }, { status: 500 });
   }
+
+  const ipRate = await consumeEndpointRateLimit({
+    key: `login:ip:${deriveClientKey(req)}`,
+    max: 20,
+    windowSeconds: 60,
+    lockSeconds: 5 * 60,
+  });
+  if (!ipRate.allowed) {
+    return NextResponse.json(
+      {
+        ok: false,
+        code: 'RATE_LIMITED',
+        remainingSeconds: ipRate.retryAfter,
+        message: 'تم تقييد محاولات الدخول مؤقتاً لكثرة الطلبات. انتظر قليلاً ثم حاول مجدداً.',
+      },
+      { status: 429, headers: { 'Retry-After': String(Math.max(1, ipRate.retryAfter)), 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  const deviceCtx = await resolveDeviceContext(req);
 
   const json = await readJsonBody(req);
   if (!json.ok) return json.response;
@@ -122,7 +146,10 @@ export async function POST(req: Request) {
       {
         ok: false,
         code: 'PASSWORD_SETUP_REQUIRED',
-        message: 'تم تصفير كلمة السر أو لم تُنشأ بعد. أنشئ كلمة سر جديدة للمتابعة.',
+        requiresResetCode: Boolean(cred),
+        message: Boolean(cred)
+          ? 'تم تصفير كلمة السر من الإدارة. أدخل كود الاستعادة المؤقت (10 ساعات) وكلمة السر الجديدة.'
+          : 'لم تُنشأ كلمة سر لهذا الحساب بعد. أنشئ كلمة سر جديدة للمتابعة.',
       },
       { status: 409, headers: { 'Cache-Control': 'no-store' } },
     );
@@ -170,5 +197,6 @@ export async function POST(req: Request) {
   );
   await issueStudentSessionCookie(res, student.id, cred.session_version);
   await attachSupabaseUserSession(res, student.id);
+  await attachDeviceCookieIfNeeded(res, deviceCtx);
   return res;
 }

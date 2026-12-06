@@ -10,6 +10,10 @@ export const ADMIN_MAX_FAILS = 3;
 export const ADMIN_LOCKOUT_SECONDS = 60 * 60; // 60 دقيقة كاملة
 const ADMIN_LOCKOUT_MS = ADMIN_LOCKOUT_SECONDS * 1000;
 export const ADMIN_LOCK_COOKIE = 'adm_lock';
+const ADMIN_GLOBAL_LOCK_KEY = 'global.admin.lock.v1';
+const ADMIN_GLOBAL_MAX_FAILS = 12;
+const ADMIN_GLOBAL_WINDOW_SECONDS = 15 * 60;
+const ADMIN_GLOBAL_LOCKOUT_SECONDS = 15 * 60;
 
 const enc = new TextEncoder();
 
@@ -102,15 +106,35 @@ export function clearLockCookie(res: NextResponse): void {
   });
 }
 
-/** بصمة غير قابلة للعكس لهوية العميل بدون تخزين IP صريح في السجلات. */
+/** استخراج عنوان IP الموثوق من ترويسات المنصة بدون تضمين User-Agent القابل للتلاعب. */
+export function extractTrustedClientIp(req?: Request): string {
+  if (!req?.headers) return 'local';
+  const candidates = [
+    req.headers.get('x-vercel-forwarded-for')?.split(',')[0],
+    req.headers.get('cf-connecting-ip'),
+    req.headers.get('x-real-ip'),
+    req.headers.get('x-forwarded-for')?.split(',')[0],
+  ];
+  for (const raw of candidates) {
+    const clean = raw?.trim();
+    if (clean) return clean.slice(0, 64);
+  }
+  return 'local';
+}
+
+/** مفتاح قفل المحاولات مبني على الـ IP الموثوق فقط حتى لا يلتف المهاجم بتغيير User-Agent. */
 export function deriveClientKey(req: Request): string {
-  const ip =
-    req.headers.get('x-real-ip')?.trim() ||
-    req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    'local';
+  const ip = extractTrustedClientIp(req);
+  const pepper = process.env.ADMIN_SESSION_SECRET ?? 'fallback-local-pepper';
+  return createHash('sha256').update(`${pepper}|ip|${ip}`).digest('hex').slice(0, 40);
+}
+
+/** بصمة غير قابلة للعكس تُستخدم في سجل التدقيق فقط متضمنة الجهاز والعنوان. */
+export function deriveAuditClientHash(req: Request): string {
+  const ip = extractTrustedClientIp(req);
   const ua = (req.headers.get('user-agent') ?? '').slice(0, 120);
   const pepper = process.env.ADMIN_SESSION_SECRET ?? 'fallback-local-pepper';
-  return createHash('sha256').update(`${pepper}|${ip}|${ua}`).digest('hex').slice(0, 40);
+  return createHash('sha256').update(`${pepper}|audit|${ip}|${ua}`).digest('hex').slice(0, 16);
 }
 
 function buildLockStatus(
@@ -155,13 +179,26 @@ export async function getAdminLockStatus(req: Request): Promise<LockStatus> {
 
   try {
     const db = getAdminClient();
-    const { data, error } = await db
-      .from('admin_login_attempts')
-      .select('attempts, first_failed_at, locked_until')
-      .eq('client_key', key)
-      .maybeSingle();
+    const [ipRes, globalRes] = await Promise.all([
+      db.from('admin_login_attempts').select('attempts, first_failed_at, locked_until').eq('client_key', key).maybeSingle(),
+      db
+        .from('admin_login_attempts')
+        .select('attempts, first_failed_at, locked_until')
+        .eq('client_key', ADMIN_GLOBAL_LOCK_KEY)
+        .maybeSingle(),
+    ]);
 
-    if (!error) {
+    if (!ipRes.error) {
+      const globalData = !globalRes.error ? globalRes.data : null;
+      const globalLockedMs = globalData?.locked_until ? Date.parse(globalData.locked_until) : null;
+      if (globalLockedMs !== null && globalLockedMs > now) {
+        return buildLockStatus(ADMIN_MAX_FAILS, globalLockedMs, 'database');
+      }
+      if (globalData && globalLockedMs !== null && globalLockedMs <= now) {
+        await db.from('admin_login_attempts').delete().eq('client_key', ADMIN_GLOBAL_LOCK_KEY);
+      }
+
+      const data = ipRes.data;
       if (!data) {
         const cookieState = await readLockCookie();
         if (cookieState?.lockedUntilMs && cookieState.lockedUntilMs > now) {
@@ -186,11 +223,16 @@ export async function getAdminLockStatus(req: Request): Promise<LockStatus> {
       return buildLockStatus(data.attempts, lockedMs, 'database');
     }
 
-    if (!isMissingTableError(error)) {
-      throw error;
+    if (!isMissingTableError(ipRes.error)) {
+      throw ipRes.error;
     }
   } catch {
     // ننتقل بسلاسة إلى الحماية الاحتياطية (الذاكرة + الكوكي الموقّع)
+  }
+
+  const globalMem = memoryAttempts.get(ADMIN_GLOBAL_LOCK_KEY);
+  if (globalMem?.lockedUntilMs && globalMem.lockedUntilMs > now) {
+    return buildLockStatus(ADMIN_MAX_FAILS, globalMem.lockedUntilMs, 'fallback');
   }
 
   const mem = memoryAttempts.get(key);
@@ -220,13 +262,17 @@ export async function recordAdminFailure(req: Request): Promise<LockStatus> {
 
   try {
     const db = getAdminClient();
-    const { data, error } = await db
-      .from('admin_login_attempts')
-      .select('attempts, first_failed_at, locked_until')
-      .eq('client_key', key)
-      .maybeSingle();
+    const [ipRes, globalRes] = await Promise.all([
+      db.from('admin_login_attempts').select('attempts, first_failed_at, locked_until').eq('client_key', key).maybeSingle(),
+      db
+        .from('admin_login_attempts')
+        .select('attempts, first_failed_at, locked_until')
+        .eq('client_key', ADMIN_GLOBAL_LOCK_KEY)
+        .maybeSingle(),
+    ]);
 
-    if (!error) {
+    if (!ipRes.error) {
+      const data = ipRes.data;
       let nextAttempts = 1;
       let firstFailedIso = new Date(now).toISOString();
 
@@ -243,6 +289,41 @@ export async function recordAdminFailure(req: Request): Promise<LockStatus> {
       }
 
       const lockedUntilMs = nextAttempts >= ADMIN_MAX_FAILS ? now + ADMIN_LOCKOUT_MS : null;
+
+      // عداد تجميعي لحماية لوحة الأدمن من الهجمات الموزّعة عبر عدة عناوين IP
+      let globalLockedUntilMs: number | null = null;
+      if (!globalRes.error) {
+        const gData = globalRes.data;
+        let gNext = 1;
+        let gFirstIso = new Date(now).toISOString();
+        const gWindowMs = ADMIN_GLOBAL_WINDOW_SECONDS * 1000;
+        if (gData) {
+          const gLocked = gData.locked_until ? Date.parse(gData.locked_until) : null;
+          const gFirst = gData.first_failed_at ? Date.parse(gData.first_failed_at) : 0;
+          if (gLocked !== null && gLocked > now) {
+            globalLockedUntilMs = gLocked;
+            gNext = gData.attempts;
+            gFirstIso = gData.first_failed_at ?? gFirstIso;
+          } else if (gFirst > 0 && now - gFirst <= gWindowMs) {
+            gNext = gData.attempts + 1;
+            gFirstIso = gData.first_failed_at!;
+          }
+        }
+        if (globalLockedUntilMs === null && gNext >= ADMIN_GLOBAL_MAX_FAILS) {
+          globalLockedUntilMs = now + ADMIN_GLOBAL_LOCKOUT_SECONDS * 1000;
+        }
+        await db.from('admin_login_attempts').upsert(
+          {
+            client_key: ADMIN_GLOBAL_LOCK_KEY,
+            attempts: gNext,
+            first_failed_at: gFirstIso,
+            locked_until: globalLockedUntilMs ? new Date(globalLockedUntilMs).toISOString() : null,
+            updated_at: new Date(now).toISOString(),
+          },
+          { onConflict: 'client_key' },
+        );
+      }
+
       await db.from('admin_login_attempts').upsert(
         {
           client_key: key,
@@ -254,15 +335,33 @@ export async function recordAdminFailure(req: Request): Promise<LockStatus> {
         { onConflict: 'client_key' },
       );
 
+      if (globalLockedUntilMs !== null && (lockedUntilMs === null || globalLockedUntilMs > lockedUntilMs)) {
+        return buildLockStatus(ADMIN_MAX_FAILS, globalLockedUntilMs, 'database');
+      }
       return buildLockStatus(nextAttempts, lockedUntilMs, 'database');
     }
 
-    if (!isMissingTableError(error)) {
-      throw error;
+    if (!isMissingTableError(ipRes.error)) {
+      throw ipRes.error;
     }
   } catch {
     // استمرار بالمسار الاحتياطي
   }
+
+  const gMem = memoryAttempts.get(ADMIN_GLOBAL_LOCK_KEY);
+  let gNextMem = 1;
+  let gFirstMem = now;
+  if (gMem && (gMem.lockedUntilMs === null || gMem.lockedUntilMs > now) && now - gMem.firstFailedAt <= ADMIN_GLOBAL_WINDOW_SECONDS * 1000) {
+    gNextMem = gMem.attempts + 1;
+    gFirstMem = gMem.firstFailedAt;
+  }
+  const gLockMem =
+    gMem?.lockedUntilMs && gMem.lockedUntilMs > now
+      ? gMem.lockedUntilMs
+      : gNextMem >= ADMIN_GLOBAL_MAX_FAILS
+        ? now + ADMIN_GLOBAL_LOCKOUT_SECONDS * 1000
+        : null;
+  memoryAttempts.set(ADMIN_GLOBAL_LOCK_KEY, { attempts: gNextMem, firstFailedAt: gFirstMem, lockedUntilMs: gLockMem });
 
   const mem = memoryAttempts.get(key);
   let baseAttempts = 0;
@@ -279,15 +378,19 @@ export async function recordAdminFailure(req: Request): Promise<LockStatus> {
   const lockedUntilMs = nextAttempts >= ADMIN_MAX_FAILS ? now + ADMIN_LOCKOUT_MS : null;
   memoryAttempts.set(key, { attempts: nextAttempts, firstFailedAt, lockedUntilMs });
 
+  if (gLockMem !== null) {
+    return buildLockStatus(ADMIN_MAX_FAILS, gLockMem, 'fallback');
+  }
   return buildLockStatus(nextAttempts, lockedUntilMs, 'fallback');
 }
 
 export async function clearAdminFailures(req: Request): Promise<void> {
   const key = deriveClientKey(req);
   memoryAttempts.delete(key);
+  memoryAttempts.delete(ADMIN_GLOBAL_LOCK_KEY);
   try {
     const db = getAdminClient();
-    await db.from('admin_login_attempts').delete().eq('client_key', key);
+    await db.from('admin_login_attempts').delete().in('client_key', [key, ADMIN_GLOBAL_LOCK_KEY]);
   } catch {
     // تجاهل آمن لو الجدول لم يُفعّل بعد
   }
@@ -312,7 +415,7 @@ export async function recordAdminAudit(params: {
       before_data: params.beforeData ?? null,
       after_data: params.afterData ?? null,
       actor_label: 'admin',
-      client_hash: params.req ? deriveClientKey(params.req).slice(0, 16) : null,
+      client_hash: params.req ? deriveAuditClientHash(params.req) : null,
     });
     if (error && !isMissingTableError(error)) {
       // لا نعطّل العملية الأساسية بسبب خطأ ثانوي في السجل

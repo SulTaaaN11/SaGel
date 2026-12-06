@@ -1,19 +1,34 @@
 import type { EnrollmentRow, RosterRow, SlotRow } from '@/lib/database.types';
-import { toServiceError } from './errors';
+import { ServiceError } from './errors';
 import type { DB } from './types';
 
 export type RosterFilters = { groupId?: number | null; sectionId?: number | null; query?: string | null };
 
-/** كشف الطلاب المسكّنين في ميعاد (RPC عام: doctor_roster). */
-export async function fetchRoster(db: DB, slotId: string, filters: RosterFilters = {}): Promise<RosterRow[]> {
-  const { data, error } = await db.rpc('doctor_roster', {
-    p_slot_id: slotId,
-    p_group_id: filters.groupId ?? null,
-    p_section_id: filters.sectionId ?? null,
-    p_query: filters.query?.trim() || null,
-  });
-  if (error) throw toServiceError(error);
-  return data ?? [];
+/** كشف الطلاب المسكّنين في ميعاد عبر نقطة الخادم المحمية للأدمن/الدكتور بدلاً من استدعاء RPC العام. */
+export async function fetchRoster(_db: DB, slotId: string, filters: RosterFilters = {}): Promise<RosterRow[]> {
+  const params = new URLSearchParams({ slotId });
+  if (typeof filters.groupId === 'number') params.set('groupId', String(filters.groupId));
+  if (typeof filters.sectionId === 'number') params.set('sectionId', String(filters.sectionId));
+  if (filters.query?.trim()) params.set('q', filters.query.trim());
+
+  let res: Response;
+  try {
+    res = await fetch(`/api/admin/roster?${params.toString()}`, {
+      cache: 'no-store',
+      credentials: 'same-origin',
+    });
+  } catch (err) {
+    throw new ServiceError('NETWORK', 'تعذّر الاتصال بالخادم لتحميل الكشف.', err);
+  }
+
+  const body = (await res.json().catch(() => ({}))) as { ok?: boolean; data?: RosterRow[]; message?: string };
+  if (res.status === 401 || res.status === 403) {
+    throw new ServiceError('NOT_SIGNED_IN', body.message ?? 'غير مصرّح بعرض كشف الطلاب.');
+  }
+  if (!res.ok || body.ok === false) {
+    throw new ServiceError('UNKNOWN', body.message ?? 'تعذّر تحميل كشف الطلاب.');
+  }
+  return Array.isArray(body.data) ? body.data : [];
 }
 
 /**

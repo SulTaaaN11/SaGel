@@ -19,6 +19,19 @@ export type AdminStudentItem = {
   session_version?: number;
 };
 
+export type AdminDeviceItem = {
+  rateKey: string;
+  shortId: string;
+  hwKey: string | null;
+  linkedKeys: string[];
+  usedCount: number;
+  maxAccounts: number;
+  isBlocked: boolean;
+  accounts: Array<{ universityCode: string; fullName: string; registeredAt: string }>;
+  updatedAt: string;
+  lastResetAt: string | null;
+};
+
 export type AdminAuditItem = {
   id: string;
   action: string;

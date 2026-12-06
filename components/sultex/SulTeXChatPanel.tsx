@@ -178,8 +178,8 @@ export default function SulTeXChatPanel({
     : undefined;
 
   const welcomeText = authenticated
-    ? `أهلاً${context?.studentFirstName ? ` يا ${context.studentFirstName}` : ''}، أنا SulTeX — أساعدك إزاي النهاردة؟`
-    : 'أهلاً بك، أنا SulTeX — رفيقك الذكي لمتابعة المواعيد.';
+    ? `أهلاً${context?.studentFirstName ? ` يا ${context.studentFirstName}` : ''} — أنا SulTeX، أساعدك في إيه النهاردة؟`
+    : 'أهلاً بك — أنا SulTeX، رفيقك الذكي في الجدول والمواعيد.';
 
   return (
     <>
@@ -286,8 +286,8 @@ export default function SulTeXChatPanel({
               <p className="text-sm font-bold text-slate-100">{welcomeText}</p>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">
                 {authenticated
-                  ? 'اسألني عن أقرب معاد جاي، جدول النهاردة أو بكرة، أوقات فراغك، أو مواعيد أي دكتور أو معيد بالعربي أو الإنجليزي.'
-                  : 'لعرض مواعيدك الخاصة، جدول بكرة، وأوقات فراغك مع رصيد 7 رسائل يومياً، سجّل دخولك أولاً من بوابة دخول الطلاب.'}
+                  ? 'اسألني بالعامية أو الإنجليزي عن جدول النهاردة وبكرة، تعارضاتك، مقارنة السكاشن، أوقات فراغك، أو مواعيد أي دكتور ومعيد.'
+                  : 'لعرض مواعيدك الخاصة، فحص التعارضات، ومقارنة السكاشن مع رصيد 7 رسائل يومياً، سجّل دخولك الأول من بوابة الطلاب.'}
               </p>
 
               {!authenticated ? (

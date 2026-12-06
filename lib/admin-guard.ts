@@ -17,8 +17,11 @@ export async function requireAdminPage(): Promise<void> {
   if (!(await isAdmin())) redirect('/');
 }
 
-/** التحقق من مطابقة Origin لطلبات التعديل (دفاع إضافي بجانب SameSite=Strict). */
+/** التحقق من مطابقة Origin ومنع طلبات cross-site للتعديل (دفاع إضافي بجانب SameSite). */
 export function isSameOriginRequest(req: Request): boolean {
+  const secFetchSite = req.headers.get('sec-fetch-site')?.toLowerCase();
+  if (secFetchSite === 'cross-site') return false;
+
   const origin = req.headers.get('origin');
   if (!origin) return true;
   const host = req.headers.get('x-forwarded-host') ?? req.headers.get('host');

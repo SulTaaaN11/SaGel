@@ -2,7 +2,18 @@
 
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { IconAlert, IconEye, IconEyeOff, IconLock, IconSearch, IconShield, IconTrash } from '@/components/Icons';
+import {
+  IconAlert,
+  IconCheck,
+  IconCopy,
+  IconDevice,
+  IconEye,
+  IconEyeOff,
+  IconLock,
+  IconSearch,
+  IconShield,
+  IconTrash,
+} from '@/components/Icons';
 import PasswordStrengthMeter from '@/components/scheduler/PasswordStrengthMeter';
 import { EmptyState, Field, Modal } from '@/components/ui';
 import type { StudentAccessRole } from '@/lib/database.types';
@@ -19,11 +30,12 @@ import {
 } from '@/lib/student-validation';
 import type { PreviewConfirmState } from './PreviewConfirmModal';
 import { ACCESS_ROLE_LABEL, adminFetch, formatArabicTimestamp } from './api-client';
-import type { AdminDiffRow, AdminStudentItem, MigrationSupportState } from './api-client';
+import type { AdminDeviceItem, AdminDiffRow, AdminStudentItem, MigrationSupportState } from './api-client';
 
 type Props = {
   catalog: Catalog;
   students: AdminStudentItem[];
+  devices: AdminDeviceItem[];
   support: MigrationSupportState | null;
   busy: boolean;
   setBusy: (v: boolean) => void;
@@ -36,6 +48,7 @@ type Props = {
 export default function AdminUsersTab({
   catalog,
   students,
+  devices,
   support,
   busy,
   setBusy,
@@ -61,6 +74,14 @@ export default function AdminUsersTab({
   const [tempPassword, setTempPassword] = useState('');
   const [tempPasswordWarning, setTempPasswordWarning] = useState<string | null>(null);
   const [showTempPassword, setShowTempPassword] = useState(false);
+  const [revealedReset, setRevealedReset] = useState<{
+    fullName: string;
+    universityCode: string;
+    resetCode: string;
+    expiresAt: string | null;
+  } | null>(null);
+  const [copiedReset, setCopiedReset] = useState(false);
+  const [deviceFilter, setDeviceFilter] = useState<'all' | 'blocked'>('all');
 
   const groupMap = useMemo(() => new Map(catalog.groups.map((g) => [g.id, g.name])), [catalog.groups]);
   const sectionMap = useMemo(() => new Map(catalog.sections.map((s) => [s.id, s.number])), [catalog.sections]);
@@ -77,6 +98,75 @@ export default function AdminUsersTab({
       return matchesMultiFieldQuery(studentQuery, [st.full_name, st.university_code, `مجموعة ${gName}`]);
     });
   }, [students, roleFilter, studentQuery, groupMap]);
+
+  const filteredDevices = useMemo(() => {
+    if (deviceFilter === 'blocked') return devices.filter((d) => d.isBlocked);
+    return devices;
+  }, [devices, deviceFilter]);
+
+  async function copyRecoveryCode(text: string) {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+    if (copied) {
+      setCopiedReset(true);
+      notify('success', 'تم نسخ كود الاستعادة المؤقت');
+    } else {
+      notify('warn', 'حدّد الكود وانسخه يدوياً');
+    }
+  }
+
+  function requestResetDevice(dev: AdminDeviceItem) {
+    onRequestPreview({
+      title: 'معاينة تصفير عداد تسجيلات الجهاز',
+      subtitle: `جهاز #${dev.shortId} (${dev.usedCount}/${dev.maxAccounts} حسابات مسجلة)`,
+      diffs: [
+        {
+          label: 'عداد الحسابات المسموحة للجهاز',
+          before: `${dev.usedCount} من ${dev.maxAccounts}`,
+          after: `0 من ${dev.maxAccounts} (إعادة إتاحة التسجيل)`,
+        },
+        {
+          label: 'بيانات الطلاب والجداول الحالية',
+          before: 'محفوظة بالكامل',
+          after: 'تبقى كما هي دون حذف أو تعطيل أي حساب',
+        },
+      ],
+      warnings: [
+        'سيتم تصفير عداد الجهاز وتسجيل العملية في admin_audit_logs فقط دون مسح أو تعطيل أي بيانات طلاب أو جداول.',
+      ],
+      confirmLabel: 'تصفير عداد الجهاز',
+      danger: false,
+      onConfirm: async () => {
+        setBusy(true);
+        const res = await adminFetch(
+          '/api/admin/devices/reset',
+          { method: 'POST', body: JSON.stringify({ rateKey: dev.rateKey, linkedKeys: dev.linkedKeys }) },
+          onUnauthorized,
+        );
+        setBusy(false);
+        if (!res.ok) return notify('error', 'تعذّر تصفير عداد الجهاز', res.message);
+        notify('success', 'تم تصفير عداد الجهاز بنجاح', `جهاز #${dev.shortId}`);
+        await onRefresh();
+      },
+    });
+  }
 
   function openEdit(st: AdminStudentItem) {
     setEditing(st);
@@ -173,7 +263,7 @@ export default function AdminUsersTab({
     const prevStatus = passwordTarget.has_password ? 'كلمة سر مفعّلة' : 'غير مفعّلة / مصفرّة';
     const nextStatus =
       passwordMode === 'reset'
-        ? 'مصفرّة (سيُنشئ الطالب كلمة سر جديدة عند دخوله القادم)'
+        ? 'مصفرّة (سيصدر كود استعادة مؤقت من 8 خانات صالح 10 ساعات لمرة واحدة)'
         : 'كلمة سر مؤقتة جديدة (مشفّرة بـ scrypt)';
 
     const currentTarget = passwordTarget;
@@ -192,7 +282,7 @@ export default function AdminUsersTab({
           after: `v${(currentTarget.session_version ?? 1) + 1} (إبطال فوري للجلسات القديمة)`,
         },
       ],
-      confirmLabel: chosenMode === 'reset' ? 'اعتماد التصفير وإبطال الجلسات' : 'اعتماد التعيين وإبطال الجلسات',
+      confirmLabel: chosenMode === 'reset' ? 'اعتماد التصفير وإصدار كود الاستعادة' : 'اعتماد التعيين وإبطال الجلسات',
       danger: chosenMode === 'reset',
       onConfirm: async () => {
         setBusy(true);
@@ -211,12 +301,24 @@ export default function AdminUsersTab({
           notify('error', 'تعذّر تحديث كلمة السر', res.message);
           return;
         }
+        const extraCode = typeof res.extra?.resetCode === 'string' ? res.extra.resetCode : null;
+        const extraExp = typeof res.extra?.resetExpiresAt === 'string' ? res.extra.resetExpiresAt : null;
+
         setPasswordTarget(null);
         setTempPassword('');
         setQuickCodeInput('');
+        if (chosenMode === 'reset' && extraCode) {
+          setCopiedReset(false);
+          setRevealedReset({
+            fullName: currentTarget.full_name,
+            universityCode: currentTarget.university_code,
+            resetCode: extraCode,
+            expiresAt: extraExp,
+          });
+        }
         notify(
           'success',
-          chosenMode === 'reset' ? 'تم تصفير كلمة السر وإبطال الجلسات' : 'تم تعيين كلمة السر الجديدة وإبطال الجلسات',
+          chosenMode === 'reset' ? 'تم تصفير كلمة السر وإصدار كود الاستعادة المؤقت' : 'تم تعيين كلمة السر الجديدة وإبطال الجلسات',
         );
         await onRefresh();
       },
@@ -509,7 +611,7 @@ export default function AdminUsersTab({
 
             {passwordMode === 'reset' ? (
               <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
-                سيتم مسح كلمة السر المشفّرة الحالية وإلغاء كل الجلسات المفتوحة؛ وعند دخول الطالب القادم بكوده سيظهر له نموذج إنشاء كلمة سر جديدة تلقائياً.
+                سيتم مسح كلمة السر المشفّرة الحالية وإلغاء كل الجلسات المفتوحة، وإصدار كود استعادة مؤقت من 8 خانات إنجليزية صالح لمدة 10 ساعات لمرة واحدة يُعرض لك الآن لنسخه للطالب.
               </p>
             ) : (
               <div className="flex flex-col gap-3">
@@ -643,6 +745,140 @@ export default function AdminUsersTab({
               </button>
             </div>
           </form>
+        ) : null}
+      </Modal>
+
+      {/* قسم حدود تسجيل الأجهزة وتصفير العداد (حد أقصى 3 حسابات لكل جهاز) */}
+      <section className="rounded-xl border border-slate-700/60 bg-slate-900/50 p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <span className="glass-badge-icon mt-0.5">
+              <IconDevice />
+            </span>
+            <div>
+              <h3 className="text-sm font-bold text-slate-100">حدود تسجيل الأجهزة والمتصفحات (3 حسابات/جهاز)</h3>
+              <p className="text-xs text-slate-400">
+                يُمنع تسجيل أكثر من 3 حسابات جديدة من نفس الجهاز أو المتصفح؛ يمكنك تصفير عداد أي جهاز هنا دون مساس بأي بيانات طلاب أو جداول.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="seg" role="group" aria-label="تصفية الأجهزة">
+              <button type="button" aria-pressed={deviceFilter === 'all'} onClick={() => setDeviceFilter('all')}>
+                الكل ({devices.length})
+              </button>
+              <button type="button" aria-pressed={deviceFilter === 'blocked'} onClick={() => setDeviceFilter('blocked')}>
+                بلغ الحد ({devices.filter((d) => d.isBlocked).length})
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {filteredDevices.length === 0 ? (
+          <EmptyState
+            title="لا توجد سجلات تسجيل أجهزة حالياً"
+            hint="عند تسجيل طلاب جدد بعد تفعيل قيد الأجهزة، ستظهر بصمات الأجهزة وعدد الحسابات المسجلة من كل جهاز مع زر التصفير الفوري."
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {filteredDevices.map((dev) => (
+              <div
+                key={dev.rateKey}
+                className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-slate-100 tabular-nums" dir="ltr">
+                      Device #{dev.shortId}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                      آخر نشاط: {formatArabicTimestamp(dev.updatedAt)}
+                      {dev.lastResetAt ? ` · آخر تصفير: ${formatArabicTimestamp(dev.lastResetAt)}` : ''}
+                    </p>
+                  </div>
+                  <span className="badge tabular-nums" data-status={dev.isBlocked ? 'closed' : 'available'}>
+                    {dev.usedCount} / {dev.maxAccounts} {dev.isBlocked ? '· مكتمل الحد' : '· متاح'}
+                  </span>
+                </div>
+
+                {dev.accounts.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {dev.accounts.map((acc) => (
+                      <span
+                        key={acc.universityCode}
+                        className="rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-300 tabular-nums"
+                      >
+                        {acc.universityCode} — {acc.fullName}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-500">تم رصد المحاولات من بصمة هذا الجهاز/المتصفح.</p>
+                )}
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    className="btn btn-ghost px-3 py-1.5 text-xs"
+                    onClick={() => requestResetDevice(dev)}
+                    disabled={busy || dev.usedCount === 0}
+                  >
+                    {dev.usedCount === 0 ? 'مُصفّر بالفعل' : 'تصفير عداد الجهاز'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* نافذة عرض كود الاستعادة المؤقت لمرة واحدة (صالح 10 ساعات) */}
+      <Modal
+        open={revealedReset !== null}
+        onClose={() => setRevealedReset(null)}
+        title="كود الاستعادة المؤقت (يُعرض مرة واحدة)"
+      >
+        {revealedReset ? (
+          <div className="flex flex-col gap-4">
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-amber-100">
+              <p className="font-bold">احفظ أو انسخ هذا الكود الآن وأرسله للطالب بأمان:</p>
+              <p className="mt-1 opacity-90">
+                الكود صالح <strong>لمرة واحدة فقط لمدة 10 ساعات</strong>، ولن يمكن استرجاعه بعد إغلاق هذه النافذة لأنه يُحفظ مشفّراً على السيرفر.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-700/80 bg-slate-950/90 p-4 text-center">
+              <p className="text-xs text-slate-400">
+                الطالب: <strong className="text-slate-100">{revealedReset.fullName}</strong> ({revealedReset.universityCode})
+              </p>
+              <p
+                className="mt-3 select-all rounded-lg border border-sky-500/30 bg-slate-900 px-4 py-3 font-mono text-2xl font-black tracking-[0.22em] text-sky-300"
+                dir="ltr"
+              >
+                {revealedReset.resetCode}
+              </p>
+              {revealedReset.expiresAt ? (
+                <p className="mt-2 text-[11px] text-slate-400 tabular-nums">
+                  ينتهي تلقائياً في: {formatArabicTimestamp(revealedReset.expiresAt)}
+                </p>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                className="btn btn-accent inline-flex items-center gap-2"
+                onClick={() => void copyRecoveryCode(revealedReset.resetCode)}
+              >
+                {copiedReset ? <IconCheck /> : <IconCopy />}
+                <span>{copiedReset ? 'تم نسخ الكود' : 'نسخ كود الاستعادة'}</span>
+              </button>
+              <button type="button" className="btn btn-ghost" onClick={() => setRevealedReset(null)}>
+                إغلاق
+              </button>
+            </div>
+          </div>
         ) : null}
       </Modal>
     </div>

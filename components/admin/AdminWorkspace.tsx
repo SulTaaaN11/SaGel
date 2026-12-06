@@ -24,7 +24,7 @@ import AdminUsersTab from './AdminUsersTab';
 import PreviewConfirmModal from './PreviewConfirmModal';
 import type { PreviewConfirmState } from './PreviewConfirmModal';
 import { adminFetch } from './api-client';
-import type { AdminAuditItem, AdminStudentItem, MigrationSupportState } from './api-client';
+import type { AdminAuditItem, AdminDeviceItem, AdminStudentItem, MigrationSupportState } from './api-client';
 
 type TabId = 'slots' | 'catalog' | 'groups' | 'users' | 'sultex' | 'audit';
 
@@ -40,6 +40,7 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [slots, setSlots] = useState<SlotRow[]>([]);
   const [students, setStudents] = useState<AdminStudentItem[]>([]);
+  const [devices, setDevices] = useState<AdminDeviceItem[]>([]);
   const [sultexUsers, setSultexUsers] = useState<AdminSulTeXUserItem[]>([]);
   const [sultexCairoDate, setSultexCairoDate] = useState('');
   const [sultexDefaultLimit, setSultexDefaultLimit] = useState(7);
@@ -68,10 +69,11 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [cat, sl, usersRes, sultexRes, auditRes] = await Promise.all([
+      const [cat, sl, usersRes, devicesRes, sultexRes, auditRes] = await Promise.all([
         fetchCatalog(db),
         fetchSlots(db),
         adminFetch<AdminStudentItem[]>('/api/admin/users', {}, onLoggedOut),
+        adminFetch<AdminDeviceItem[]>('/api/admin/devices', {}, onLoggedOut),
         adminFetch<AdminSulTeXUserItem[]>('/api/admin/sultex', {}, onLoggedOut),
         adminFetch<AdminAuditItem[]>('/api/admin/audit', {}, onLoggedOut),
       ]);
@@ -81,6 +83,9 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
 
       if (usersRes.ok) {
         setStudents(Array.isArray(usersRes.data) ? usersRes.data : []);
+      }
+      if (devicesRes.ok) {
+        setDevices(Array.isArray(devicesRes.data) ? devicesRes.data : []);
       }
       if (sultexRes.ok) {
         setSultexUsers(Array.isArray(sultexRes.data) ? sultexRes.data : []);
@@ -430,6 +435,7 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
           <AdminUsersTab
             catalog={catalog}
             students={students}
+            devices={devices}
             support={support}
             busy={busy}
             setBusy={setBusy}

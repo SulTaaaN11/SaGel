@@ -42,12 +42,16 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
   const [codeWarning, setCodeWarning] = useState<string | null>(null);
   const [mode, setMode] = useState<AuthMode>('idle');
   const [requiresProfileFields, setRequiresProfileFields] = useState(true);
+  const [requiresResetCode, setRequiresResetCode] = useState(false);
   const [resetByAdmin, setResetByAdmin] = useState(false);
 
   const [fullName, setFullName] = useState('');
   const [groupId, setGroupId] = useState('');
   const [sectionId, setSectionId] = useState('');
 
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [recoveryWarning, setRecoveryWarning] = useState<string | null>(null);
+  const [showRecovery, setShowRecovery] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [confirmTouched, setConfirmTouched] = useState(false);
@@ -104,6 +108,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
         code?: string;
         mode?: 'setup' | 'login';
         requiresProfileFields?: boolean;
+        requiresResetCode?: boolean;
         resetByAdmin?: boolean;
         locked?: boolean;
         remainingSeconds?: number;
@@ -115,6 +120,11 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
 
       if (!res.ok || !data.ok) {
         setMode('idle');
+        setRequiresResetCode(false);
+        setResetByAdmin(false);
+        if (typeof data.remainingSeconds === 'number' && data.remainingSeconds > 0) {
+          setCooldownSeconds(data.remainingSeconds);
+        }
         if (data.code === 'ACCOUNT_RESTRICTED') {
           const msg = data.message ?? RESTRICTED_STUDENT_MESSAGE;
           setRestrictedNotice(msg);
@@ -131,14 +141,19 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
       if (data.mode === 'login') {
         setMode('login');
         setRequiresProfileFields(false);
+        setRequiresResetCode(false);
         setResetByAdmin(false);
         setCooldownSeconds(data.locked && typeof data.remainingSeconds === 'number' ? data.remainingSeconds : 0);
         setAttemptsRemaining(typeof data.attemptsRemaining === 'number' ? data.attemptsRemaining : null);
       } else {
+        const needsRecovery = Boolean(data.requiresResetCode);
         setMode('setup');
         setRequiresProfileFields(data.requiresProfileFields !== false);
-        setResetByAdmin(Boolean(data.resetByAdmin));
+        setRequiresResetCode(needsRecovery);
+        setResetByAdmin(needsRecovery || Boolean(data.resetByAdmin));
       }
+      setRecoveryCode('');
+      setRecoveryWarning(null);
       setPassword('');
       setConfirmPassword('');
       setConfirmTouched(false);
@@ -170,6 +185,10 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
     if (sanitized.length !== STUDENT_CODE_LENGTH) {
       checkedCodeRef.current = '';
       setMode('idle');
+      setRequiresResetCode(false);
+      setResetByAdmin(false);
+      setRecoveryCode('');
+      setRecoveryWarning(null);
       setPassword('');
       setConfirmPassword('');
       setConfirmTouched(false);
@@ -183,17 +202,17 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
     }
   }
 
-  function handlePasswordInput(raw: string, setter: (v: string) => void) {
+  function handlePasswordInput(raw: string, setter: (v: string) => void, warningSetter: (v: string | null) => void = setPasswordWarning) {
     setError(null);
     const disallowed = detectDisallowedPasswordReason(raw);
     const stripped = raw.replace(/[^\x21-\x7E]/g, '').slice(0, 12);
 
     if (disallowed) {
-      setPasswordWarning(disallowed);
+      warningSetter(disallowed);
     } else if (stripped.length > STUDENT_PASSWORD_LENGTH) {
-      setPasswordWarning('كلمة السر يجب أن تكون 8 خانات بالضبط.');
+      warningSetter('يجب أن يكون من 8 خانات بالضبط.');
     } else {
-      setPasswordWarning(null);
+      warningSetter(null);
     }
     setter(stripped);
   }
@@ -233,6 +252,17 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
     }
 
     if (mode === 'setup') {
+      if (cooldownSeconds > 0) {
+        setError(`يرجى الانتظار (${formatCooldown(cooldownSeconds)}) قبل المحاولة مجدداً.`);
+        return;
+      }
+      if (requiresResetCode) {
+        const recCheck = validateStudentPassword(recoveryCode);
+        if (!recCheck.ok) {
+          setError('يرجى إدخال كود الاستعادة المؤقت المكون من 8 خانات إنجليزية الصادر من الأدمن.');
+          return;
+        }
+      }
       if (requiresProfileFields) {
         if (fullName.trim().length < 3) {
           setError('يرجى إدخال الاسم بالكامل (3 أحرف على الأقل).');
@@ -261,6 +291,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
             fullName: requiresProfileFields ? fullName.trim() : undefined,
             groupId: requiresProfileFields ? Number(groupId) : undefined,
             sectionId: requiresProfileFields ? Number(sectionId) : undefined,
+            recoveryCode: requiresResetCode ? recoveryCode : undefined,
             password,
             confirmPassword,
           }),
@@ -269,6 +300,8 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           ok?: boolean;
           code?: string;
           message?: string;
+          remainingSeconds?: number;
+          attemptsRemaining?: number;
           profile?: StudentRow;
           schedule?: MyScheduleRow[];
         };
@@ -279,6 +312,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
             setMode('idle');
             setPassword('');
             setConfirmPassword('');
+            setRecoveryCode('');
             setRestrictedNotice(msg);
             setError(null);
             push({ tone: 'error', title: 'الحساب مقيّد عن التسجيل', text: msg });
@@ -286,6 +320,15 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           }
           if (data.code === 'PASSWORD_EXISTS') {
             setMode('login');
+          }
+          if (typeof data.remainingSeconds === 'number' && data.remainingSeconds > 0) {
+            setCooldownSeconds(data.remainingSeconds);
+          }
+          if (typeof data.attemptsRemaining === 'number') {
+            setAttemptsRemaining(data.attemptsRemaining);
+          }
+          if (data.code === 'DEVICE_LIMIT_REACHED') {
+            push({ tone: 'error', title: 'تم بلوغ الحد الأقصى للأجهزة', text: data.message });
           }
           setError(data.message ?? 'تعذّر إنشاء كلمة السر.');
           return;
@@ -342,6 +385,8 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
         if (data.code === 'PASSWORD_SETUP_REQUIRED') {
           setMode('setup');
           setRequiresProfileFields(false);
+          const needRecovery = Boolean((data as { requiresResetCode?: boolean }).requiresResetCode);
+          setRequiresResetCode(needRecovery);
           setResetByAdmin(true);
         }
         if (typeof data.remainingSeconds === 'number' && data.remainingSeconds > 0) {
@@ -440,15 +485,53 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           ) : null}
 
           {mode === 'setup' ? (
-            <div className="auth-status-banner" data-tone={resetByAdmin || !requiresProfileFields ? 'warn' : 'ok'} role="status">
+            <div className="auth-status-banner" data-tone={requiresResetCode || resetByAdmin || !requiresProfileFields ? 'warn' : 'ok'} role="status">
               <IconCheck className="h-4 w-4 shrink-0" />
               <span>
-                {resetByAdmin
-                  ? 'تم تصفير كلمة السر من الإدارة — أنشئ كلمة سر جديدة من 8 خانات إنجليزية لفتح حسابك.'
+                {requiresResetCode || resetByAdmin
+                  ? 'تم تصفير كلمة السر من الأدمن — أدخل كود الاستعادة المؤقت (8 خانات إنجليزية، صالح 10 ساعات لمرة واحدة) وكلمة السر الجديدة.'
                   : !requiresProfileFields
                     ? 'بياناتك الأكاديمية محفوظة مسبقاً — أنشئ كلمة سر من 8 خانات إنجليزية لتأمين حسابك.'
-                    : 'كود جديد — أدخل بياناتك الأكاديمية وأنشئ كلمة سر من 8 خانات إنجليزية.'}
+                    : 'تسجيل حساب جديد — أدخل بياناتك الأكاديمية وكلمة السر من 8 خانات إنجليزية (لا يُشترط كود استعادة لأول مرة).'}
               </span>
+            </div>
+          ) : null}
+
+          {mode === 'setup' && requiresResetCode ? (
+            <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5">
+              <Field
+                label="كود الاستعادة المؤقت (صالح 10 ساعات)"
+                hint={`8 خانات إنجليزية لمرة واحدة صادرة من الأدمن — المُدخل: ${recoveryCode.length}/${STUDENT_PASSWORD_LENGTH}`}
+              >
+                <div className="relative" dir="ltr">
+                  <input
+                    className="input tabular-nums pe-12 font-mono tracking-wider"
+                    dir="ltr"
+                    type={showRecovery ? 'text' : 'password'}
+                    autoComplete="one-time-code"
+                    placeholder="Ab3X@9Km"
+                    value={recoveryCode}
+                    onChange={(e) => handlePasswordInput(e.target.value, setRecoveryCode, setRecoveryWarning)}
+                    maxLength={12}
+                    disabled={busy || cooldownSeconds > 0}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="password-eye-btn"
+                    onClick={() => setShowRecovery((v) => !v)}
+                    aria-pressed={showRecovery}
+                    aria-label={showRecovery ? 'إخفاء كود الاستعادة' : 'إظهار كود الاستعادة'}
+                  >
+                    {showRecovery ? <IconEyeOff /> : <IconEye />}
+                  </button>
+                </div>
+              </Field>
+              {recoveryWarning ? (
+                <p className="mt-1.5 text-xs font-medium" style={{ color: 'var(--warn)' }} role="status">
+                  {recoveryWarning}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -509,13 +592,13 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
             </div>
           ) : null}
 
-          {mode === 'login' && cooldownSeconds > 0 ? (
+          {cooldownSeconds > 0 ? (
             <div className="cooldown-banner" role="alert" aria-live="polite">
               <div className="flex items-start gap-2">
                 <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
                 <div className="text-xs">
                   <p className="font-bold text-slate-100">تهدئة أمنية مؤقتة</p>
-                  <p className="muted mt-0.5">تم إيقاف المحاولات مؤقتاً بعد تكرار كلمة سر غير صحيحة.</p>
+                  <p className="muted mt-0.5">تم إيقاف المحاولات مؤقتاً لحماية الحساب. انتظر انتهاء العدّاد.</p>
                 </div>
               </div>
               <div className="cooldown-clock tabular-nums">
@@ -635,7 +718,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           <button
             type="submit"
             className="btn w-full"
-            disabled={busy || mode === 'checking' || restrictedNotice !== null || (mode === 'login' && cooldownSeconds > 0)}
+            disabled={busy || mode === 'checking' || restrictedNotice !== null || cooldownSeconds > 0}
           >
             {busy ? (
               <Spinner label="جارٍ التنفيذ..." />

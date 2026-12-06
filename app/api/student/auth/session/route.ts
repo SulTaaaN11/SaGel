@@ -1,16 +1,18 @@
 import { NextResponse } from 'next/server';
 import {
+  attachDeviceCookieIfNeeded,
   attachSupabaseUserSession,
   clearStudentSessionCookie,
   clearSupabaseSessionOnResponse,
   fetchSafeStudentBundle,
   getVerifiedStudentSession,
+  resolveDeviceContext,
 } from '@/lib/student-auth.server';
 import { INACTIVE_STUDENT_MESSAGE, RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
 
 /** التحقق من الجلسة المستمرة للطالب وتجديد ربط Supabase، أو إبطالها فوراً عند تصفير/تغيير كلمة السر أو التقييد. */
-export async function GET() {
-  const session = await getVerifiedStudentSession();
+export async function GET(req?: Request) {
+  const [session, deviceCtx] = await Promise.all([getVerifiedStudentSession(), resolveDeviceContext(req)]);
 
   if (!session.ok) {
     const blockedCode =
@@ -40,6 +42,7 @@ export async function GET() {
     );
     clearStudentSessionCookie(res);
     await clearSupabaseSessionOnResponse(res);
+    await attachDeviceCookieIfNeeded(res, deviceCtx);
     return res;
   }
 
@@ -51,6 +54,7 @@ export async function GET() {
     );
     clearStudentSessionCookie(res);
     await clearSupabaseSessionOnResponse(res);
+    await attachDeviceCookieIfNeeded(res, deviceCtx);
     return res;
   }
 
@@ -59,5 +63,6 @@ export async function GET() {
     { headers: { 'Cache-Control': 'no-store' } },
   );
   await attachSupabaseUserSession(res, session.studentId);
+  await attachDeviceCookieIfNeeded(res, deviceCtx);
   return res;
 }

@@ -9,7 +9,7 @@ import { requireAdminApi } from '@/lib/admin-guard';
 import { recordAdminAudit } from '@/lib/admin-security';
 import { UUID_RE } from '@/lib/admin-validation';
 import type { Json } from '@/lib/database.types';
-import { hashStudentPassword } from '@/lib/student-auth.server';
+import { generateOneTimeRecoveryCode, hashStudentPassword } from '@/lib/student-auth.server';
 import { validateStudentCode, validateStudentPassword } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
@@ -38,6 +38,10 @@ export async function POST(req: Request, ctx: Ctx) {
   }
 
   let nextHash: string | null = null;
+  let oneTimeResetCode: string | null = null;
+  let resetTokenHash: string | null = null;
+  let resetExpiresAt: string | null = null;
+
   if (mode === 'set') {
     const rawPass = typeof body?.password === 'string' ? body.password : '';
     const passCheck = validateStudentPassword(rawPass);
@@ -45,6 +49,10 @@ export async function POST(req: Request, ctx: Ctx) {
       return NextResponse.json({ ok: false, message: passCheck.message }, { status: 400 });
     }
     nextHash = await hashStudentPassword(passCheck.value);
+  } else {
+    oneTimeResetCode = generateOneTimeRecoveryCode();
+    resetTokenHash = await hashStudentPassword(oneTimeResetCode);
+    resetExpiresAt = new Date(Date.now() + 10 * 60 * 60 * 1000).toISOString();
   }
 
   const admin = getAdminClient();
@@ -94,6 +102,8 @@ export async function POST(req: Request, ctx: Ctx) {
         student_id: id,
         university_code: stuRes.data.university_code,
         password_hash: nextHash,
+        reset_token_hash: resetTokenHash,
+        reset_token_expires_at: resetExpiresAt,
         session_version: nextVersion,
         failed_attempts: 0,
         first_failed_at: null,
@@ -106,7 +116,7 @@ export async function POST(req: Request, ctx: Ctx) {
 
   if (upRes.error) {
     if (isSchemaFeatureMissing(upRes.error)) {
-      return migrationRequiredResponse('جدول كلمات سر الطلاب (student_credentials)');
+      return migrationRequiredResponse('جدول كلمات سر الطلاب (student_credentials / migration-007)');
     }
     return dbErrorResponse(upRes.error);
   }
@@ -118,7 +128,7 @@ export async function POST(req: Request, ctx: Ctx) {
     entityId: id,
     summary:
       mode === 'reset'
-        ? `تصفير كلمة سر الطالب ${stuRes.data.full_name} (${stuRes.data.university_code}) وإبطال الجلسات القديمة (v${nextVersion}).`
+        ? `تصفير كلمة سر الطالب ${stuRes.data.full_name} (${stuRes.data.university_code}) وإصدار كود استعادة لمرة واحدة (صالح 10 ساعات) مع إبطال الجلسات القديمة (v${nextVersion}).`
         : `تعيين كلمة سر مؤقتة جديدة للطالب ${stuRes.data.full_name} (${stuRes.data.university_code}) وإبطال الجلسات القديمة (v${nextVersion}).`,
     beforeData: {
       had_password: Boolean(existingCred.data?.password_hash),
@@ -126,6 +136,7 @@ export async function POST(req: Request, ctx: Ctx) {
     } as Json,
     afterData: {
       has_password: mode === 'set',
+      recovery_code_issued: mode === 'reset',
       session_version: nextVersion,
     } as Json,
   });
@@ -134,6 +145,8 @@ export async function POST(req: Request, ctx: Ctx) {
     {
       ok: true,
       has_password: mode === 'set',
+      resetCode: oneTimeResetCode,
+      resetExpiresAt,
       session_version: nextVersion,
       password_updated_at: nowIso,
     },
