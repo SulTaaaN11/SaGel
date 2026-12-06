@@ -159,13 +159,18 @@ export default function BookingPanel({ db, catalog, schedule, onChanged, onOpenS
       setFailure(null);
       await onChanged();
     } else {
+      const isRestricted = out.code === 'ACCOUNT_RESTRICTED' || out.code === 'ACCOUNT_INACTIVE';
       push({
-        tone: out.code === 'NETWORK' || out.code === 'NOT_SIGNED_IN' ? 'error' : 'warn',
-        title: 'تعذّر إتمام التسكين',
+        tone: out.code === 'NETWORK' || out.code === 'NOT_SIGNED_IN' || isRestricted ? 'error' : 'warn',
+        title: out.code === 'ACCOUNT_RESTRICTED' ? 'الحساب مقيّد عن التسجيل' : 'تعذّر إتمام التسكين',
         text: out.message,
       });
       setFailure({ message: out.message, resolution: out.resolution });
-      setReload((n) => n + 1);
+      if (isRestricted) {
+        await onChanged();
+      } else {
+        setReload((n) => n + 1);
+      }
     }
     setPendingId(null);
   }

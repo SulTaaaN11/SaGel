@@ -86,6 +86,12 @@ export type StudentCredentialRow = {
   password_updated_at: string | null;
   updated_at: string;
 };
+export type SultexDailyUsageRow = {
+  university_code: string;
+  usage_date: string;
+  message_count: number;
+  updated_at: string;
+};
 
 // ---------- نتائج الدوال (RETURNS TABLE) ----------
 export type SuggestedSlotRow = {
@@ -220,6 +226,15 @@ export type Database = {
           updated_at?: string;
         }
       >;
+      sultex_daily_usage: Table<
+        SultexDailyUsageRow,
+        {
+          university_code: string;
+          usage_date: string;
+          message_count?: number;
+          updated_at?: string;
+        }
+      >;
     };
     Views: { [_ in never]: never };
     Functions: {
@@ -250,6 +265,10 @@ export type Database = {
       // service_role فقط (من Route Handlers في السيرفر)
       admin_delete_slot: { Args: { p_slot_id: string; p_force?: boolean }; Returns: Json };
       admin_swap_slots: { Args: { p_slot_a: string; p_slot_b: string }; Returns: Json };
+      sultex_consume_quota: {
+        Args: { p_university_code: string; p_usage_date: string; p_daily_limit?: number };
+        Returns: Json;
+      };
     };
     Enums: { slot_kind: SlotKind; staff_role: StaffRole };
     CompositeTypes: { [_ in never]: never };

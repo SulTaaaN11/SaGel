@@ -95,7 +95,15 @@ export default function ScheduleView({ db, schedule, totalSubjects, onChanged, o
         push({ tone: 'success', title: 'تم حذف المادة من جدولك', text: `${target.subject_name} · ${KIND_LABEL[target.kind]}` });
         await onChanged();
       } else {
-        push({ tone: 'error', title: 'تعذّر الحذف', text: failed.message });
+        const isRestricted = failed.code === 'ACCOUNT_RESTRICTED' || failed.code === 'ACCOUNT_INACTIVE';
+        push({
+          tone: 'error',
+          title: failed.code === 'ACCOUNT_RESTRICTED' ? 'الحساب مقيّد عن التسجيل' : 'تعذّر الحذف',
+          text: failed.message,
+        });
+        if (isRestricted) {
+          await onChanged();
+        }
       }
     } finally {
       setBusy(false);

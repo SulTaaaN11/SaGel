@@ -10,6 +10,7 @@ import type { Catalog } from '@/lib/services';
 import {
   detectDisallowedCodeReason,
   detectDisallowedPasswordReason,
+  RESTRICTED_STUDENT_MESSAGE,
   STUDENT_CODE_LENGTH,
   STUDENT_PASSWORD_LENGTH,
   validateStudentCode,
@@ -21,6 +22,7 @@ type AuthMode = 'idle' | 'checking' | 'setup' | 'login';
 
 type Props = {
   catalog: Catalog;
+  initialAlert?: { code?: string | null; message: string } | null;
   onAuthenticated: (payload: { profile: StudentRow; schedule: MyScheduleRow[] }) => void;
 };
 
@@ -31,7 +33,7 @@ function formatCooldown(secs: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
+export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthenticated }: Props) {
   const { push } = useToast();
   const strengthId = useId();
   const checkedCodeRef = useRef<string>('');
@@ -56,7 +58,22 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(
+    initialAlert && initialAlert.code !== 'ACCOUNT_RESTRICTED' ? initialAlert.message : null,
+  );
+  const [restrictedNotice, setRestrictedNotice] = useState<string | null>(
+    initialAlert?.code === 'ACCOUNT_RESTRICTED' ? initialAlert.message : null,
+  );
+
+  useEffect(() => {
+    if (!initialAlert) return;
+    if (initialAlert.code === 'ACCOUNT_RESTRICTED') {
+      setRestrictedNotice(initialAlert.message);
+      setError(null);
+    } else {
+      setError(initialAlert.message);
+    }
+  }, [initialAlert]);
 
   const sections = catalog.sections.filter((s) => String(s.group_id) === groupId);
 
@@ -84,6 +101,7 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
       });
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
+        code?: string;
         mode?: 'setup' | 'login';
         requiresProfileFields?: boolean;
         resetByAdmin?: boolean;
@@ -97,9 +115,18 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
 
       if (!res.ok || !data.ok) {
         setMode('idle');
-        setError(data.message ?? 'تعذّر التحقق من الكود الجامعي.');
+        if (data.code === 'ACCOUNT_RESTRICTED') {
+          const msg = data.message ?? RESTRICTED_STUDENT_MESSAGE;
+          setRestrictedNotice(msg);
+          setError(null);
+          push({ tone: 'error', title: 'الحساب مقيّد عن التسجيل', text: msg });
+        } else {
+          setRestrictedNotice(null);
+          setError(data.message ?? 'تعذّر التحقق من الكود الجامعي.');
+        }
         return;
       }
+      setRestrictedNotice(null);
 
       if (data.mode === 'login') {
         setMode('login');
@@ -126,6 +153,7 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
 
   function handleCodeChange(raw: string) {
     setError(null);
+    setRestrictedNotice(null);
     const disallowed = detectDisallowedCodeReason(raw);
     const sanitized = raw.replace(/[^0-9]/g, '').slice(0, 12);
 
@@ -194,6 +222,7 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
     }
 
     if (mode === 'idle') {
+      if (restrictedNotice) return;
       await inspectCode(codeCheck.value);
       return;
     }
@@ -245,6 +274,16 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
         };
 
         if (!res.ok || !data.ok || !data.profile) {
+          if (data.code === 'ACCOUNT_RESTRICTED') {
+            const msg = data.message ?? RESTRICTED_STUDENT_MESSAGE;
+            setMode('idle');
+            setPassword('');
+            setConfirmPassword('');
+            setRestrictedNotice(msg);
+            setError(null);
+            push({ tone: 'error', title: 'الحساب مقيّد عن التسجيل', text: msg });
+            return;
+          }
           if (data.code === 'PASSWORD_EXISTS') {
             setMode('login');
           }
@@ -291,6 +330,15 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
       };
 
       if (!res.ok || !data.ok || !data.profile) {
+        if (data.code === 'ACCOUNT_RESTRICTED') {
+          const msg = data.message ?? RESTRICTED_STUDENT_MESSAGE;
+          setMode('idle');
+          setPassword('');
+          setRestrictedNotice(msg);
+          setError(null);
+          push({ tone: 'error', title: 'الحساب مقيّد عن التسجيل', text: msg });
+          return;
+        }
         if (data.code === 'PASSWORD_SETUP_REQUIRED') {
           setMode('setup');
           setRequiresProfileFields(false);
@@ -366,7 +414,7 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
                 <span className="absolute inset-y-0 end-3 flex items-center text-xs text-sky-400">
                   <Spinner />
                 </span>
-              ) : mode !== 'idle' ? (
+              ) : mode !== 'idle' || restrictedNotice !== null ? (
                 <button
                   type="button"
                   className="absolute inset-y-1.5 end-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs text-slate-300 hover:border-sky-400/50 hover:text-white"
@@ -566,6 +614,18 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
             </p>
           ) : null}
 
+          {restrictedNotice ? (
+            <div className="auth-status-banner items-start" data-tone="danger" role="alert" aria-live="assertive">
+              <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
+              <div className="min-w-0 flex-1">
+                <p className="font-bold">{restrictedNotice}</p>
+                <p className="mt-0.5 text-xs opacity-90">
+                  هذا الحساب مقيّد حالياً ولا يمكنه الدخول أو التسجيل أو تعديل الجدول حتى يتم رفع التقييد من الأدمن.
+                </p>
+              </div>
+            </div>
+          ) : null}
+
           {error ? (
             <p role="alert" aria-live="polite" className="text-sm font-medium" style={{ color: 'var(--full)' }}>
               {error}
@@ -575,7 +635,7 @@ export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
           <button
             type="submit"
             className="btn w-full"
-            disabled={busy || mode === 'checking' || (mode === 'login' && cooldownSeconds > 0)}
+            disabled={busy || mode === 'checking' || restrictedNotice !== null || (mode === 'login' && cooldownSeconds > 0)}
           >
             {busy ? (
               <Spinner label="جارٍ التنفيذ..." />

@@ -59,6 +59,28 @@ export async function PATCH(req: Request, ctx: Ctx) {
     return dbErrorResponse(error);
   }
 
+  // إبطال الجلسات النشطة فوراً عند تقييد الطالب أو إيقاف حسابه
+  if (parsed.value.access_role === 'restricted' || parsed.value.is_active === false) {
+    try {
+      const { data: cred } = await db
+        .from('student_credentials')
+        .select('session_version')
+        .eq('student_id', id)
+        .maybeSingle();
+      if (cred) {
+        await db
+          .from('student_credentials')
+          .update({
+            session_version: (cred.session_version ?? 1) + 1,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('student_id', id);
+      }
+    } catch {
+      // لا يُوقف التحديث الإداري إذا لم يكن جدول بيانات الدخول مهيأ بعد
+    }
+  }
+
   await recordAdminAudit({
     req,
     action: 'STUDENT_UPDATE',

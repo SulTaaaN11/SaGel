@@ -148,7 +148,7 @@ export async function clearSupabaseSessionOnResponse(res: NextResponse): Promise
 
 export type StudentSessionCheck =
   | { ok: true; studentId: string; sessionVersion: number }
-  | { ok: false; revoked: boolean };
+  | { ok: false; revoked: boolean; blockedReason?: 'restricted' | 'inactive' };
 
 export async function getVerifiedStudentSession(): Promise<StudentSessionCheck> {
   const secret = getStudentSessionSecret();
@@ -173,8 +173,11 @@ export async function getVerifiedStudentSession(): Promise<StudentSessionCheck> 
   if (stuRes.error || !stuRes.data) {
     return { ok: false, revoked: false };
   }
+  if (stuRes.data.access_role === 'restricted') {
+    return { ok: false, revoked: true, blockedReason: 'restricted' };
+  }
   if (stuRes.data.is_active === false) {
-    return { ok: false, revoked: true };
+    return { ok: false, revoked: true, blockedReason: 'inactive' };
   }
   if (credRes.error || !credRes.data) {
     return { ok: false, revoked: true };

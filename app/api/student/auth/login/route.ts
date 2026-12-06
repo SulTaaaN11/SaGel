@@ -11,7 +11,12 @@ import {
   recordStudentFailure,
   verifyStudentPassword,
 } from '@/lib/student-auth.server';
-import { validateStudentCode, validateStudentPassword } from '@/lib/student-validation';
+import {
+  INACTIVE_STUDENT_MESSAGE,
+  RESTRICTED_STUDENT_MESSAGE,
+  validateStudentCode,
+  validateStudentPassword,
+} from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -46,7 +51,7 @@ export async function POST(req: Request) {
 
   const admin = getAdminClient();
   const [stuRes, credRes] = await Promise.all([
-    admin.from('students').select('id, is_active').eq('university_code', codeCheck.value).maybeSingle(),
+    admin.from('students').select('id, is_active, access_role').eq('university_code', codeCheck.value).maybeSingle(),
     admin
       .from('student_credentials')
       .select('student_id, password_hash, session_version, failed_attempts, first_failed_at, locked_until')
@@ -98,6 +103,20 @@ export async function POST(req: Request) {
     );
   }
 
+  if (student.access_role === 'restricted') {
+    return NextResponse.json(
+      { ok: false, code: 'ACCOUNT_RESTRICTED', message: RESTRICTED_STUDENT_MESSAGE },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
+  if (student.is_active === false) {
+    return NextResponse.json(
+      { ok: false, code: 'ACCOUNT_INACTIVE', message: INACTIVE_STUDENT_MESSAGE },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
   if (!cred || !cred.password_hash) {
     return NextResponse.json(
       {
@@ -106,13 +125,6 @@ export async function POST(req: Request) {
         message: 'تم تصفير كلمة السر أو لم تُنشأ بعد. أنشئ كلمة سر جديدة للمتابعة.',
       },
       { status: 409, headers: { 'Cache-Control': 'no-store' } },
-    );
-  }
-
-  if (student.is_active === false) {
-    return NextResponse.json(
-      { ok: false, message: 'تم إيقاف هذا الحساب مؤقتاً. تواصل مع الإدارة.' },
-      { status: 403, headers: { 'Cache-Control': 'no-store' } },
     );
   }
 

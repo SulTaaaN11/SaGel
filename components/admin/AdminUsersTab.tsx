@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { IconEye, IconEyeOff, IconLock, IconSearch, IconShield } from '@/components/Icons';
+import { IconAlert, IconEye, IconEyeOff, IconLock, IconSearch, IconShield } from '@/components/Icons';
 import PasswordStrengthMeter from '@/components/scheduler/PasswordStrengthMeter';
 import { EmptyState, Field, Modal } from '@/components/ui';
 import type { StudentAccessRole } from '@/lib/database.types';
@@ -11,6 +11,7 @@ import type { Catalog } from '@/lib/services';
 import {
   detectDisallowedCodeReason,
   detectDisallowedPasswordReason,
+  RESTRICTED_STUDENT_MESSAGE,
   STUDENT_CODE_LENGTH,
   STUDENT_PASSWORD_LENGTH,
   validateStudentCode,
@@ -358,7 +359,7 @@ export default function AdminUsersTab({
           <option value="all">كل الصلاحيات ({students.length})</option>
           <option value="student">طالب عادي</option>
           <option value="delegate">ممثل دفعة</option>
-          <option value="restricted">مقيّد</option>
+          <option value="restricted">مقيّد عن التسجيل</option>
         </select>
       </div>
 
@@ -402,9 +403,15 @@ export default function AdminUsersTab({
                   </td>
                   <td>
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="kind-pill" data-kind={st.access_role === 'delegate' ? 'lecture' : 'section'}>
-                        {ACCESS_ROLE_LABEL[st.access_role]}
-                      </span>
+                      {st.access_role === 'restricted' ? (
+                        <span className="badge" data-status="closed">
+                          {ACCESS_ROLE_LABEL[st.access_role]}
+                        </span>
+                      ) : (
+                        <span className="kind-pill" data-kind={st.access_role === 'delegate' ? 'lecture' : 'section'}>
+                          {ACCESS_ROLE_LABEL[st.access_role]}
+                        </span>
+                      )}
                       <span className="badge" data-status={st.is_active ? 'available' : 'closed'}>
                         {st.is_active ? 'نشط' : 'موقوف'}
                       </span>
@@ -581,6 +588,17 @@ export default function AdminUsersTab({
                 </div>
               </div>
             </div>
+            {accessRole === 'restricted' ? (
+              <div className="auth-status-banner items-start" data-tone="danger" role="status">
+                <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="min-w-0 flex-1 text-xs">
+                  <p className="font-bold">تنبيه التقييد للطالب: {RESTRICTED_STUDENT_MESSAGE}</p>
+                  <p className="mt-0.5 opacity-90">
+                    عند حفظ التعديل سيُمنع الحساب على السيرفر وقاعدة البيانات من الدخول أو التسجيل أو تعديل الجدول، وتُبطل جلسته النشطة فوراً.
+                  </p>
+                </div>
+              </div>
+            ) : null}
             <div className="flex justify-end gap-2">
               <button type="button" className="btn btn-ghost" onClick={() => setEditing(null)}>
                 إلغاء

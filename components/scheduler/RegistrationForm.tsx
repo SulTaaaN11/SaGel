@@ -12,7 +12,7 @@ type Props = {
   catalog: Catalog;
   initial: StudentRow;
   onDone: (updated: StudentRow) => void | Promise<void>;
-  onRevoked: () => void;
+  onRevoked: (reason?: 'restricted' | 'inactive' | 'revoked') => void;
   onCancel: () => void;
 };
 
@@ -65,9 +65,18 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
         profile?: StudentRow;
       };
 
+      if (res.status === 403 || data.code === 'ACCOUNT_RESTRICTED' || data.code === 'ACCOUNT_INACTIVE') {
+        const isRestricted = data.code === 'ACCOUNT_RESTRICTED';
+        const msg = data.message ?? (isRestricted ? 'مقيّد عن التسجيل، تواصل مع الأدمن' : 'الحساب موقوف حالياً.');
+        setError(msg);
+        push({ tone: 'error', title: isRestricted ? 'الحساب مقيّد عن التسجيل' : 'الحساب موقوف', text: msg });
+        onRevoked(isRestricted ? 'restricted' : 'inactive');
+        return;
+      }
+
       if (res.status === 401 || data.code === 'SESSION_REVOKED') {
         push({ tone: 'warn', title: 'انتهت الجلسة', text: 'يرجى تسجيل الدخول مجدداً.' });
-        onRevoked();
+        onRevoked('revoked');
         return;
       }
 

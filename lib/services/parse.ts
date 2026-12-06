@@ -9,6 +9,8 @@ function isRecord(v: Json | undefined): v is JsonRecord {
 
 const ENROLL_CODES: readonly EnrollErrorCode[] = [
   'STUDENT_NOT_FOUND',
+  'ACCOUNT_RESTRICTED',
+  'ACCOUNT_INACTIVE',
   'SLOT_NOT_FOUND',
   'ALREADY_ENROLLED',
   'TIME_CONFLICT',
@@ -20,6 +22,8 @@ const ENROLL_CODES: readonly EnrollErrorCode[] = [
 
 const REGISTER_CODES: readonly RegisterErrorCode[] = [
   'NOT_SIGNED_IN',
+  'ACCOUNT_RESTRICTED',
+  'ACCOUNT_INACTIVE',
   'CODE_TAKEN',
   'INVALID_GROUP_SECTION',
   'INVALID_DATA',
@@ -49,9 +53,18 @@ export function parseRegisterResult(raw: Json): RegisterResult {
 
 export function parseDropResult(raw: Json): DropResult {
   if (isRecord(raw) && raw.ok === true) return { ok: true };
+  const rawCode = isRecord(raw) ? raw.code : undefined;
+  const code: Exclude<DropResult, { ok: true }>['code'] =
+    rawCode === 'ACCOUNT_RESTRICTED'
+      ? 'ACCOUNT_RESTRICTED'
+      : rawCode === 'ACCOUNT_INACTIVE'
+        ? 'ACCOUNT_INACTIVE'
+        : rawCode === 'NOT_FOUND'
+          ? 'NOT_FOUND'
+          : 'UNKNOWN';
   return {
     ok: false,
-    code: isRecord(raw) && raw.code === 'NOT_FOUND' ? 'NOT_FOUND' : 'UNKNOWN',
+    code,
     message: isRecord(raw) ? str(raw.message, 'تعذّر حذف المادة.') : 'تعذّر حذف المادة.',
   };
 }

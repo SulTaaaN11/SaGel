@@ -9,6 +9,7 @@ import { ErrorState, Skeleton } from '@/components/ui';
 import type { MyScheduleRow, StudentRow } from '@/lib/database.types';
 import { fetchCatalog, getMySchedule, subscribeToMyEnrollments } from '@/lib/services';
 import type { Catalog, DB } from '@/lib/services';
+import { RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
 import { getBrowserClient } from '@/lib/supabase/client';
 import BookingPanel from './BookingPanel';
 import BrowsePanel from './BrowsePanel';
@@ -23,9 +24,14 @@ type SessionResponse = {
   ok?: boolean;
   authenticated?: boolean;
   revoked?: boolean;
+  blockedReason?: 'restricted' | 'inactive' | null;
+  blockedCode?: string | null;
+  message?: string;
   profile?: StudentRow | null;
   schedule?: MyScheduleRow[];
 };
+
+type AuthAlert = { code?: string | null; message: string } | null;
 
 async function fetchStudentSession(): Promise<SessionResponse> {
   const res = await fetch('/api/student/auth/session', { cache: 'no-store', credentials: 'same-origin' });
@@ -45,6 +51,7 @@ export default function SchedulerApp() {
   const [editing, setEditing] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [authAlert, setAuthAlert] = useState<AuthAlert>(null);
 
   const lastSessionCheckRef = useRef<number>(0);
 
@@ -58,20 +65,31 @@ export default function SchedulerApp() {
   }, []);
 
   const handleRevoked = useCallback(
-    async (silent = false) => {
+    async (silent = false, alertInfo: AuthAlert = null) => {
       setProfile(null);
       setSchedule([]);
       setEditing(false);
       setTab('book');
+      if (alertInfo) {
+        setAuthAlert(alertInfo);
+      }
       if (db) {
         await db.auth.signOut().catch(() => undefined);
       }
       if (!silent) {
-        push({
-          tone: 'warn',
-          title: 'تم إنهاء الجلسة',
-          text: 'تم تحديث أو تصفير كلمة السر من الإدارة. يرجى إعادة تسجيل الدخول.',
-        });
+        if (alertInfo?.code === 'ACCOUNT_RESTRICTED') {
+          push({
+            tone: 'error',
+            title: 'الحساب مقيّد عن التسجيل',
+            text: alertInfo.message,
+          });
+        } else {
+          push({
+            tone: 'warn',
+            title: 'تم إنهاء الجلسة',
+            text: alertInfo?.message ?? 'تم تحديث أو تصفير كلمة السر من الإدارة. يرجى إعادة تسجيل الدخول.',
+          });
+        }
       }
     },
     [db, push],
@@ -90,9 +108,20 @@ export default function SchedulerApp() {
         if (sessionRes.authenticated && sessionRes.profile) {
           setProfile(sessionRes.profile);
           setSchedule(sessionRes.schedule ?? []);
+          setAuthAlert(null);
         } else {
           setProfile(null);
           setSchedule([]);
+          if (sessionRes.blockedReason === 'restricted') {
+            setAuthAlert({
+              code: 'ACCOUNT_RESTRICTED',
+              message: sessionRes.message ?? RESTRICTED_STUDENT_MESSAGE,
+            });
+          } else if (sessionRes.blockedReason === 'inactive' && sessionRes.message) {
+            setAuthAlert({ code: 'ACCOUNT_INACTIVE', message: sessionRes.message });
+          } else {
+            setAuthAlert(null);
+          }
           if (sessionRes.revoked) {
             await db.auth.signOut().catch(() => undefined);
           }
@@ -117,7 +146,13 @@ export default function SchedulerApp() {
       try {
         const data = await fetchStudentSession();
         if (!data.authenticated || !data.profile) {
-          await handleRevoked(false);
+          const alertInfo: AuthAlert =
+            data.blockedReason === 'restricted'
+              ? { code: 'ACCOUNT_RESTRICTED', message: data.message ?? RESTRICTED_STUDENT_MESSAGE }
+              : data.blockedReason === 'inactive' && data.message
+                ? { code: 'ACCOUNT_INACTIVE', message: data.message }
+                : null;
+          await handleRevoked(false, alertInfo);
         } else {
           setProfile(data.profile);
         }
@@ -144,7 +179,13 @@ export default function SchedulerApp() {
     try {
       const sessionRes = await fetchStudentSession();
       if (!sessionRes.authenticated || !sessionRes.profile) {
-        await handleRevoked(false);
+        const alertInfo: AuthAlert =
+          sessionRes.blockedReason === 'restricted'
+            ? { code: 'ACCOUNT_RESTRICTED', message: sessionRes.message ?? RESTRICTED_STUDENT_MESSAGE }
+            : sessionRes.blockedReason === 'inactive' && sessionRes.message
+              ? { code: 'ACCOUNT_INACTIVE', message: sessionRes.message }
+              : null;
+        await handleRevoked(false, alertInfo);
         return;
       }
       if (Array.isArray(sessionRes.schedule)) {
@@ -247,8 +288,10 @@ export default function SchedulerApp() {
     body = (
       <StudentAuthPanel
         catalog={catalog}
+        initialAlert={authAlert}
         onAuthenticated={({ profile: nextProfile, schedule: nextSchedule }) => {
           lastSessionCheckRef.current = Date.now();
+          setAuthAlert(null);
           setProfile(nextProfile);
           setSchedule(nextSchedule);
           setEditing(false);
@@ -264,7 +307,12 @@ export default function SchedulerApp() {
           setProfile(updated);
           setEditing(false);
         }}
-        onRevoked={() => void handleRevoked(true)}
+        onRevoked={(reason) =>
+          void handleRevoked(
+            true,
+            reason === 'restricted' ? { code: 'ACCOUNT_RESTRICTED', message: RESTRICTED_STUDENT_MESSAGE } : null,
+          )
+        }
         onCancel={() => setEditing(false)}
       />
     );

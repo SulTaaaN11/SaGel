@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 import AdminGate from '@/components/AdminGate';
 import ToastProvider from '@/components/ToastProvider';
+import SulTeXWidget from '@/components/sultex/SulTeXWidget';
 import { ibmPlexArabic } from '@/lib/fonts';
 import './globals.css';
 
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <ToastProvider>
           {children}
           <AdminGate />
+          <SulTeXWidget />
         </ToastProvider>
       </body>
     </html>

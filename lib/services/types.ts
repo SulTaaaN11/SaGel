@@ -7,6 +7,8 @@ export type { SlotKind, SlotStatus, SuggestedSlotRow as SuggestedSlot, Tier, Fre
 // ---------- نتائج الدوال (jsonb) ----------
 export type EnrollErrorCode =
   | 'STUDENT_NOT_FOUND'
+  | 'ACCOUNT_RESTRICTED'
+  | 'ACCOUNT_INACTIVE'
   | 'SLOT_NOT_FOUND'
   | 'ALREADY_ENROLLED'
   | 'TIME_CONFLICT'
@@ -27,10 +29,20 @@ export type EnrollFailure = {
 };
 export type EnrollResult = EnrollSuccess | EnrollFailure;
 
-export type RegisterErrorCode = 'NOT_SIGNED_IN' | 'CODE_TAKEN' | 'INVALID_GROUP_SECTION' | 'INVALID_DATA' | 'NETWORK' | 'UNKNOWN';
+export type RegisterErrorCode =
+  | 'NOT_SIGNED_IN'
+  | 'ACCOUNT_RESTRICTED'
+  | 'ACCOUNT_INACTIVE'
+  | 'CODE_TAKEN'
+  | 'INVALID_GROUP_SECTION'
+  | 'INVALID_DATA'
+  | 'NETWORK'
+  | 'UNKNOWN';
 export type RegisterResult = { ok: true } | { ok: false; code: RegisterErrorCode; message: string };
 
-export type DropResult = { ok: true } | { ok: false; code: 'NOT_FOUND' | 'NETWORK' | 'UNKNOWN'; message: string };
+export type DropResult =
+  | { ok: true }
+  | { ok: false; code: 'NOT_FOUND' | 'ACCOUNT_RESTRICTED' | 'ACCOUNT_INACTIVE' | 'NETWORK' | 'UNKNOWN'; message: string };
 
 // ---------- حل المشاكل والاقتراحات ----------
 export type EnrollmentPlan = {

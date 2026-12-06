@@ -38,3 +38,26 @@ export function getStudentSessionSecret(): string | null {
   }
   return null;
 }
+
+export type SulTeXAiEnv = { provider: 'gemini' | 'openai'; apiKey: string; model: string };
+
+/** مفتاح الذكاء الاصطناعي اختياري وعلى الخادم فقط (لا يُعرّض للمتصفح مطلقاً). */
+export function getSulTeXAiEnv(): SulTeXAiEnv | null {
+  const gemini = (process.env.SULTEX_GEMINI_API_KEY ?? process.env.GEMINI_API_KEY)?.trim();
+  if (gemini) {
+    return {
+      provider: 'gemini',
+      apiKey: gemini,
+      model: process.env.SULTEX_GEMINI_MODEL?.trim() || 'gemini-2.5-flash',
+    };
+  }
+  const openai = (process.env.SULTEX_OPENAI_API_KEY ?? process.env.OPENAI_API_KEY)?.trim();
+  if (openai) {
+    return {
+      provider: 'openai',
+      apiKey: openai,
+      model: process.env.SULTEX_OPENAI_MODEL?.trim() || 'gpt-4o-mini',
+    };
+  }
+  return null;
+}

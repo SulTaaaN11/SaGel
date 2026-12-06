@@ -6,14 +6,36 @@ import {
   fetchSafeStudentBundle,
   getVerifiedStudentSession,
 } from '@/lib/student-auth.server';
+import { INACTIVE_STUDENT_MESSAGE, RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
 
-/** التحقق من الجلسة المستمرة للطالب وتجديد ربط Supabase، أو إبطالها فوراً عند تصفير/تغيير كلمة السر. */
+/** التحقق من الجلسة المستمرة للطالب وتجديد ربط Supabase، أو إبطالها فوراً عند تصفير/تغيير كلمة السر أو التقييد. */
 export async function GET() {
   const session = await getVerifiedStudentSession();
 
   if (!session.ok) {
+    const blockedCode =
+      session.blockedReason === 'restricted'
+        ? 'ACCOUNT_RESTRICTED'
+        : session.blockedReason === 'inactive'
+          ? 'ACCOUNT_INACTIVE'
+          : null;
+    const message =
+      session.blockedReason === 'restricted'
+        ? RESTRICTED_STUDENT_MESSAGE
+        : session.blockedReason === 'inactive'
+          ? INACTIVE_STUDENT_MESSAGE
+          : undefined;
     const res = NextResponse.json(
-      { ok: true, authenticated: false, revoked: session.revoked, profile: null, schedule: [] },
+      {
+        ok: true,
+        authenticated: false,
+        revoked: session.revoked,
+        blockedReason: session.blockedReason ?? null,
+        blockedCode,
+        message,
+        profile: null,
+        schedule: [],
+      },
       { headers: { 'Cache-Control': 'no-store' } },
     );
     clearStudentSessionCookie(res);

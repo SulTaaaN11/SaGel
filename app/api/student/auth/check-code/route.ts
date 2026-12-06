@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { isSchemaFeatureMissing, readJsonBody } from '@/lib/admin-api-helpers';
 import { isSameOriginRequest } from '@/lib/admin-guard';
 import { checkCredentialCooldown } from '@/lib/student-auth.server';
-import { validateStudentCode } from '@/lib/student-validation';
+import { INACTIVE_STUDENT_MESSAGE, RESTRICTED_STUDENT_MESSAGE, validateStudentCode } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
 /** فحص حالة الكود (هل يحتاج إنشاء كلمة سر جديدة أم تسجيل الدخول) دون كشف أي بيانات شخصية أو هاش. */
@@ -23,7 +23,7 @@ export async function POST(req: Request) {
 
   const db = getAdminClient();
   const [stuRes, credRes] = await Promise.all([
-    db.from('students').select('id, is_active').eq('university_code', codeCheck.value).maybeSingle(),
+    db.from('students').select('id, is_active, access_role').eq('university_code', codeCheck.value).maybeSingle(),
     db
       .from('student_credentials')
       .select('student_id, password_hash, failed_attempts, first_failed_at, locked_until')
@@ -58,9 +58,16 @@ export async function POST(req: Request) {
     );
   }
 
+  if (student.access_role === 'restricted') {
+    return NextResponse.json(
+      { ok: false, code: 'ACCOUNT_RESTRICTED', message: RESTRICTED_STUDENT_MESSAGE },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
+
   if (student.is_active === false) {
     return NextResponse.json(
-      { ok: false, message: 'تم إيقاف هذا الحساب مؤقتاً. تواصل مع الإدارة.' },
+      { ok: false, code: 'ACCOUNT_INACTIVE', message: INACTIVE_STUDENT_MESSAGE },
       { status: 403, headers: { 'Cache-Control': 'no-store' } },
     );
   }

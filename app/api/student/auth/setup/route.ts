@@ -9,7 +9,12 @@ import {
   hashStudentPassword,
   issueStudentSessionCookie,
 } from '@/lib/student-auth.server';
-import { validateStudentCode, validateStudentPassword } from '@/lib/student-validation';
+import {
+  INACTIVE_STUDENT_MESSAGE,
+  RESTRICTED_STUDENT_MESSAGE,
+  validateStudentCode,
+  validateStudentPassword,
+} from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
 /** إنشاء حساب جديد بكلمة سر (8 خانات إنجليزية) أو تعيين كلمة سر بعد تصفير الإدارة. */
@@ -60,7 +65,7 @@ export async function POST(req: Request) {
 
   const existingStu = await admin
     .from('students')
-    .select('id, is_active')
+    .select('id, is_active, access_role')
     .eq('university_code', codeCheck.value)
     .maybeSingle();
 
@@ -74,8 +79,17 @@ export async function POST(req: Request) {
   let sessionVersion = 1;
 
   if (existingStu.data) {
+    if (existingStu.data.access_role === 'restricted') {
+      return NextResponse.json(
+        { ok: false, code: 'ACCOUNT_RESTRICTED', message: RESTRICTED_STUDENT_MESSAGE },
+        { status: 403, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
     if (existingStu.data.is_active === false) {
-      return NextResponse.json({ ok: false, message: 'هذا الحساب موقوف مؤقتاً من الإدارة.' }, { status: 403 });
+      return NextResponse.json(
+        { ok: false, code: 'ACCOUNT_INACTIVE', message: INACTIVE_STUDENT_MESSAGE },
+        { status: 403, headers: { 'Cache-Control': 'no-store' } },
+      );
     }
 
     const existingCred = await admin
