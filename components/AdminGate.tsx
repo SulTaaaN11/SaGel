@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { IconLock } from '@/components/Icons';
 import AdminLoginForm from '@/components/admin/AdminLoginForm';
 import type { AdminLockSnapshot } from '@/components/admin/AdminLoginForm';
+import { acquireBodyScrollLock } from '@/lib/scroll-lock';
 
 const FOCUSABLE = 'input:not([disabled]), button:not([disabled])';
 const DEFAULT_LOCK: AdminLockSnapshot = { locked: false, lockedUntil: null, remainingSeconds: 0, attemptsRemaining: 3 };
@@ -29,14 +30,13 @@ export default function AdminGate() {
 
   useEffect(() => {
     if (!open) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const timer = setTimeout(() => {
       userRef.current?.focus();
     }, 10);
     return () => {
       clearTimeout(timer);
-      document.body.style.overflow = previous;
+      releaseScrollLock();
     };
   }, [open]);
 

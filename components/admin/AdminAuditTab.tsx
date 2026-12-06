@@ -90,10 +90,10 @@ export default function AdminAuditTab({ logs, auditTableReady, support, onRefres
                   <details className="mt-2 text-xs text-slate-400">
                     <summary className="cursor-pointer text-sky-400 hover:underline">عرض تفاصيل قبل / بعد (JSON)</summary>
                     <div className="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2" dir="ltr">
-                      <pre className="overflow-x-auto rounded-lg border border-slate-800 bg-slate-950 p-2 text-[11px] text-slate-300">
+                      <pre className="overflow-x-auto overflow-y-hidden rounded-lg border border-slate-800 bg-slate-950 p-2 text-[11px] text-slate-300">
                         {JSON.stringify(log.before_data, null, 2)}
                       </pre>
-                      <pre className="overflow-x-auto rounded-lg border border-sky-900/50 bg-slate-950 p-2 text-[11px] text-sky-200">
+                      <pre className="overflow-x-auto overflow-y-hidden rounded-lg border border-sky-900/50 bg-slate-950 p-2 text-[11px] text-sky-200">
                         {JSON.stringify(log.after_data, null, 2)}
                       </pre>
                     </div>

@@ -346,7 +346,7 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
         </div>
       </section>
 
-      <nav className="tabs overflow-x-auto" role="tablist" aria-label="أقسام لوحة التحكم">
+      <nav className="tabs" role="tablist" aria-label="أقسام لوحة التحكم">
         {tabs.map((item) => {
           const Icon = item.icon;
           const active = tab === item.id;

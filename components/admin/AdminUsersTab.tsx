@@ -365,7 +365,7 @@ export default function AdminUsersTab({
       {filteredStudents.length === 0 ? (
         <EmptyState title="لا يوجد طلاب مطابقون للبحث" hint="تظهر هنا حسابات الطلاب بعد تسجيل دخولهم في الواجهة الرئيسية." />
       ) : (
-        <div className="overflow-x-auto">
+        <div className="table-scroll">
           <table className="table-std text-sm">
             <thead>
               <tr>

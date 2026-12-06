@@ -44,10 +44,12 @@
 html {
   color-scheme: dark;
   -webkit-text-size-adjust: 100%;
+  overflow-x: clip;
 }
 
 body {
   min-height: 100dvh;
+  overflow-x: clip;
   background-color: var(--bg);
   background-image:
     radial-gradient(64rem 34rem at 85% -6%, rgb(37 99 235 / 0.14), transparent 60%),
@@ -562,6 +564,8 @@ select.input {
   align-items: stretch;
   gap: 0.25rem;
   overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
   padding: 0.28rem;
   border-radius: 14px;
   background: var(--surface);
@@ -997,10 +1001,12 @@ select.input {
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
   overscroll-behavior-x: contain;
-  padding-bottom: 6px;
+  padding-block: 3px;
+  padding-bottom: 8px;
 }
 
 .avail-head {
@@ -1350,8 +1356,9 @@ select.input {
   inset: 0;
   z-index: 50;
   display: flex;
-  align-items: center;
-  justify-content: center;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 1rem;
   background: rgb(7 11 22 / 0.68);
   -webkit-backdrop-filter: blur(10px);
@@ -1366,8 +1373,10 @@ select.input {
 }
 .dialog {
   width: min(92vw, 24rem);
+  margin: auto;
   max-height: calc(100dvh - 2rem);
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 1.5rem;
   border-radius: 18px;
   background: rgb(17 26 46 / 0.94);
@@ -1389,6 +1398,10 @@ select.input {
 }
 .overlay .glass-modal {
   width: min(94vw, 26rem);
+  margin: auto;
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .dialog-wide {
   width: min(94vw, 44rem);

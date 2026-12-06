@@ -330,7 +330,7 @@ export default function AdminSlotsTab({
         <EmptyState title="لا توجد مواعيد مطابقة للبحث والفلاتر الحالية" hint="جرّب تغيير نص البحث أو إعادة ضبط فلاتر المجموعة واليوم والفترة." />
       ) : (
         <>
-          <div className="hidden overflow-x-auto lg:block">
+          <div className="table-scroll hidden lg:block">
             <table className="table-std text-sm">
               <thead>
                 <tr>

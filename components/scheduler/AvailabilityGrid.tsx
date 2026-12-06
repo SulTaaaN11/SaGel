@@ -147,7 +147,7 @@ export default function AvailabilityGrid({ value, busy, onChange }: Props) {
       </div>
 
       {/* عرض الكمبيوتر والتابلت: جدول موحّد من 4 فترات مزدوجة × 6 أيام */}
-      <div className="hidden overflow-x-auto sm:block">
+      <div className="table-scroll hidden sm:block">
         <table className="avail-table">
           <thead>
             <tr>

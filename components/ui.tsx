@@ -5,6 +5,7 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import { IconAlert, IconCalendar, IconClose } from '@/components/Icons';
 import { KIND_LABEL, STATUS_LABEL } from '@/lib/constants';
 import type { SlotKind, SlotStatus } from '@/lib/database.types';
+import { acquireBodyScrollLock } from '@/lib/scroll-lock';
 
 export function Spinner({ label }: { label?: string }) {
   return (
@@ -122,14 +123,13 @@ export function Modal({
   useEffect(() => {
     if (!open) return;
     lastFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const releaseScrollLock = acquireBodyScrollLock();
     const target =
       dialogRef.current?.querySelector<HTMLElement>('[data-autofocus]') ??
       dialogRef.current?.querySelector<HTMLElement>(FOCUSABLE);
     target?.focus();
     return () => {
-      document.body.style.overflow = previous;
+      releaseScrollLock();
       lastFocus.current?.focus();
     };
   }, [open]);
