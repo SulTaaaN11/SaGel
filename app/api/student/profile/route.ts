@@ -2,13 +2,14 @@ import { NextResponse } from 'next/server';
 import { dbErrorResponse, readJsonBody } from '@/lib/admin-api-helpers';
 import { isSameOriginRequest } from '@/lib/admin-guard';
 import {
+  buildRestrictedLockedResponse,
   clearStudentSessionCookie,
   clearSupabaseSessionOnResponse,
   getVerifiedStudentSession,
   sanitizeStudentRow,
   validateStudentName,
 } from '@/lib/student-auth.server';
-import { INACTIVE_STUDENT_MESSAGE, RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
+import { INACTIVE_STUDENT_MESSAGE } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
 /** تحديث الاسم أو المجموعة أو السكشن للطالب المسجّل فقط دون تغيير الكود أو كلمة السر. */
@@ -19,12 +20,15 @@ export async function PATCH(req: Request) {
 
   const session = await getVerifiedStudentSession();
   if (!session.ok) {
-    if (session.blockedReason === 'restricted' || session.blockedReason === 'inactive') {
+    if (session.blockedReason === 'restricted') {
+      return buildRestrictedLockedResponse(session.blockedStudentId);
+    }
+    if (session.blockedReason === 'inactive') {
       const res = NextResponse.json(
         {
           ok: false,
-          code: session.blockedReason === 'restricted' ? 'ACCOUNT_RESTRICTED' : 'ACCOUNT_INACTIVE',
-          message: session.blockedReason === 'restricted' ? RESTRICTED_STUDENT_MESSAGE : INACTIVE_STUDENT_MESSAGE,
+          code: 'ACCOUNT_INACTIVE',
+          message: INACTIVE_STUDENT_MESSAGE,
         },
         { status: 403, headers: { 'Cache-Control': 'no-store' } },
       );

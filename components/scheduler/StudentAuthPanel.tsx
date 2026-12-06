@@ -73,14 +73,38 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
   );
 
   useEffect(() => {
-    if (!initialAlert) return;
+    if (!initialAlert) {
+      setRestrictedNotice(null);
+      setError(null);
+      return;
+    }
     if (initialAlert.code === 'ACCOUNT_RESTRICTED') {
       setRestrictedNotice(initialAlert.message);
       setError(null);
     } else {
+      setRestrictedNotice(null);
       setError(initialAlert.message);
     }
   }, [initialAlert]);
+
+  useEffect(() => {
+    const onRestriction = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ restricted?: boolean; message?: string }>).detail;
+      if (!detail) return;
+      if (detail.restricted) {
+        setRestrictedNotice(detail.message ?? RESTRICTED_STUDENT_MESSAGE);
+        setError(null);
+        setMode('idle');
+        setPassword('');
+        setConfirmPassword('');
+        setRecoveryCode('');
+      } else {
+        setRestrictedNotice(null);
+      }
+    };
+    window.addEventListener('sagel:restriction', onRestriction);
+    return () => window.removeEventListener('sagel:restriction', onRestriction);
+  }, []);
 
   const sections = catalog.sections.filter((s) => String(s.group_id) === groupId);
 
@@ -132,6 +156,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           const msg = data.message ?? RESTRICTED_STUDENT_MESSAGE;
           setRestrictedNotice(msg);
           setError(null);
+          window.dispatchEvent(new CustomEvent('sagel:restriction', { detail: { restricted: true, message: msg } }));
           push({ tone: 'error', title: 'الحساب مقيّد عن التسجيل', text: msg });
         } else {
           setRestrictedNotice(null);
@@ -170,6 +195,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
   }
 
   function handleCodeChange(raw: string) {
+    if (restrictedNotice !== null) return;
     setError(null);
     setRestrictedNotice(null);
     const disallowed = detectDisallowedCodeReason(raw);
@@ -235,7 +261,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
 
   async function onSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (busy || mode === 'checking') return;
+    if (busy || mode === 'checking' || restrictedNotice !== null) return;
 
     const codeCheck = validateStudentCode(code);
     if (!codeCheck.ok) {
@@ -330,6 +356,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
             setRecoveryCode('');
             setRestrictedNotice(msg);
             setError(null);
+            window.dispatchEvent(new CustomEvent('sagel:restriction', { detail: { restricted: true, message: msg } }));
             push({ tone: 'error', title: 'الحساب مقيّد عن التسجيل', text: msg });
             return;
           }
@@ -395,6 +422,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           setPassword('');
           setRestrictedNotice(msg);
           setError(null);
+          window.dispatchEvent(new CustomEvent('sagel:restriction', { detail: { restricted: true, message: msg } }));
           push({ tone: 'error', title: 'الحساب مقيّد عن التسجيل', text: msg });
           return;
         }
@@ -430,6 +458,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
   }
 
   const noGroups = catalog.groups.length === 0;
+  const isRestrictedLocked = restrictedNotice !== null;
 
   return (
     <section className="panel mx-auto max-w-xl" aria-labelledby="student-auth-title">
@@ -473,13 +502,14 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                 value={code}
                 onChange={(e) => handleCodeChange(e.target.value)}
                 maxLength={12}
+                disabled={isRestrictedLocked || busy}
                 required
               />
               {mode === 'checking' ? (
                 <span className="absolute inset-y-0 end-3 flex items-center text-xs text-sky-400">
                   <Spinner />
                 </span>
-              ) : mode !== 'idle' || restrictedNotice !== null ? (
+              ) : mode !== 'idle' && !isRestrictedLocked ? (
                 <button
                   type="button"
                   className="absolute inset-y-1.5 end-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs text-slate-300 hover:border-sky-400/50 hover:text-white"
@@ -533,7 +563,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                     value={recoveryCode}
                     onChange={(e) => handlePasswordInput(e.target.value, setRecoveryCode, setRecoveryWarning)}
                     maxLength={12}
-                    disabled={busy || cooldownSeconds > 0}
+                    disabled={busy || cooldownSeconds > 0 || isRestrictedLocked}
                     required
                   />
                   <button
@@ -572,6 +602,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                     autoComplete="off"
                     placeholder=""
                     maxLength={120}
+                    disabled={busy || isRestrictedLocked}
                     required
                   />
                 </Field>
@@ -590,6 +621,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                     setGroupId(e.target.value);
                     setSectionId('');
                   }}
+                  disabled={busy || isRestrictedLocked}
                   required
                 >
                   <option value="">اختر المجموعة</option>
@@ -609,7 +641,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                   className="input tabular-nums"
                   value={sectionId}
                   onChange={(e) => setSectionId(e.target.value)}
-                  disabled={!groupId || sections.length === 0}
+                  disabled={!groupId || sections.length === 0 || busy || isRestrictedLocked}
                   required
                 >
                   <option value="">اختر السكشن</option>
@@ -656,7 +688,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                     value={password}
                     onChange={(e) => handlePasswordInput(e.target.value, setPassword)}
                     maxLength={12}
-                    disabled={busy || (mode === 'login' && cooldownSeconds > 0)}
+                    disabled={busy || isRestrictedLocked || (mode === 'login' && cooldownSeconds > 0)}
                     required
                   />
                   <button
@@ -693,7 +725,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                         onChange={(e) => handlePasswordInput(e.target.value, setConfirmPassword)}
                         onBlur={() => setConfirmTouched(true)}
                         maxLength={12}
-                        disabled={busy}
+                        disabled={busy || isRestrictedLocked}
                         required
                       />
                       <button
@@ -734,7 +766,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
               <div className="min-w-0 flex-1">
                 <p className="font-bold">{restrictedNotice}</p>
                 <p className="mt-0.5 text-xs opacity-90">
-                  هذا الحساب مقيّد حالياً ولا يمكنه الدخول أو التسجيل أو تعديل الجدول حتى يتم رفع التقييد من الأدمن.
+                  التقييد مفعّل حالياً ولا يمكن تسجيل الدخول أو الكتابة أو التعديل إلا بعد فك التقييد من الإدارة.
                 </p>
               </div>
             </div>
@@ -749,10 +781,12 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           <button
             type="submit"
             className="btn w-full"
-            disabled={busy || mode === 'checking' || restrictedNotice !== null || cooldownSeconds > 0}
+            disabled={busy || mode === 'checking' || isRestrictedLocked || cooldownSeconds > 0}
           >
             {busy ? (
               <Spinner label="جارٍ التنفيذ..." />
+            ) : isRestrictedLocked ? (
+              'الدخول والكتابة مقيّدان من الإدارة'
             ) : mode === 'checking' ? (
               'جارٍ التحقق من الكود...'
             ) : mode === 'login' ? (

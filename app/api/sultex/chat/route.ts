@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { readJsonBody } from '@/lib/admin-api-helpers';
 import { isSameOriginRequest } from '@/lib/admin-guard';
+import { syncRestrictionCookieOnResponse } from '@/lib/student-auth.server';
 import { handleSulTeXChatMessage } from '@/lib/sultex-service.server';
 
 /**
@@ -23,11 +24,15 @@ export async function POST(req: Request) {
   }
 
   try {
-    const outcome = await handleSulTeXChatMessage(body.message, req);
-    return NextResponse.json(outcome.body, {
+    const outcome = await handleSulTeXChatMessage(body.message, req, body.lastReply);
+    const res = NextResponse.json(outcome.body, {
       status: outcome.status,
       headers: { 'Cache-Control': 'no-store' },
     });
+    if (outcome.session) {
+      await syncRestrictionCookieOnResponse(res, outcome.session);
+    }
+    return res;
   } catch {
     return NextResponse.json(
       { ok: false, message: 'تعذّر إتمام الرد من SulTeX حالياً. حاول مجدداً بعد لحظات.' },

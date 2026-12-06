@@ -63,6 +63,8 @@ export type SulTeXContextBar = {
 export type SulTeXStatusPayload = {
   ok: true;
   authenticated: boolean;
+  restricted?: boolean;
+  restrictionMessage?: string;
   context: SulTeXContextBar;
   quota: SulTeXQuotaState | null;
   suggestions: string[];

@@ -25,6 +25,7 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
   const [groupId, setGroupId] = useState<string>(String(initial.group_id));
   const [sectionId, setSectionId] = useState<string>(String(initial.section_id));
   const [busy, setBusy] = useState(false);
+  const [restrictedError, setRestrictedError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const sections = useMemo(
@@ -72,6 +73,10 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
       if (res.status === 403 || data.code === 'ACCOUNT_RESTRICTED' || data.code === 'ACCOUNT_INACTIVE') {
         const isRestricted = data.code === 'ACCOUNT_RESTRICTED';
         const msg = data.message ?? (isRestricted ? RESTRICTED_STUDENT_MESSAGE : 'الحساب موقوف حالياً.');
+        if (isRestricted) {
+          setRestrictedError(msg);
+          window.dispatchEvent(new CustomEvent('sagel:restriction', { detail: { restricted: true, message: msg } }));
+        }
         setError(msg);
         push({ tone: 'error', title: isRestricted ? 'الحساب مقيّد عن التسجيل' : 'الحساب موقوف', text: msg });
         onRevoked(isRestricted ? 'restricted' : 'inactive');
@@ -136,6 +141,7 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
                 autoComplete="off"
                 placeholder=""
                 maxLength={120}
+                disabled={busy || restrictedError !== null}
                 required
               />
             </Field>
@@ -154,6 +160,7 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
                 setGroupId(e.target.value);
                 setSectionId('');
               }}
+              disabled={busy || restrictedError !== null}
               required
             >
               <option value="">اختر المجموعة</option>
@@ -173,7 +180,7 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
               className="input tabular-nums"
               value={sectionId}
               onChange={(e) => setSectionId(e.target.value)}
-              disabled={!groupId || sections.length === 0}
+              disabled={!groupId || sections.length === 0 || busy || restrictedError !== null}
               required
             >
               <option value="">اختر السكشن</option>
@@ -194,7 +201,7 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
           <button type="button" className="btn btn-ghost flex-1 sm:flex-none" onClick={onCancel} disabled={busy}>
             إلغاء
           </button>
-          <button type="submit" className="btn flex-1" disabled={busy}>
+          <button type="submit" className="btn flex-1" disabled={busy || restrictedError !== null}>
             {busy ? 'جارٍ الحفظ…' : 'حفظ التعديلات'}
           </button>
         </div>

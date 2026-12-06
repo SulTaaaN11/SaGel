@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { deriveClientKey } from '@/lib/admin-security';
-import { consumeEndpointRateLimit } from '@/lib/student-auth.server';
-import { getSulTeXStatus } from '@/lib/sultex-service.server';
+import { consumeEndpointRateLimit, syncRestrictionCookieOnResponse } from '@/lib/student-auth.server';
+import { getSulTeXStatusWithSession } from '@/lib/sultex-service.server';
 
 /** جلب حالة جلسة الطالب والعدّاد اليومي في SulTeX بتوقيت القاهرة مع حماية من الإفراط في الطلبات. */
 export async function GET(req: Request) {
@@ -19,8 +19,10 @@ export async function GET(req: Request) {
   }
 
   try {
-    const status = await getSulTeXStatus();
-    return NextResponse.json(status, { headers: { 'Cache-Control': 'no-store' } });
+    const { payload, session } = await getSulTeXStatusWithSession();
+    const res = NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
+    await syncRestrictionCookieOnResponse(res, session);
+    return res;
   } catch (err) {
     const code = err instanceof Error ? err.message : '';
     if (code === 'MIGRATION_004_REQUIRED') {

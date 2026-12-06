@@ -72,6 +72,9 @@ export default function SchedulerApp() {
       setTab('book');
       if (alertInfo) {
         setAuthAlert(alertInfo);
+        if (alertInfo.code === 'ACCOUNT_RESTRICTED') {
+          window.dispatchEvent(new CustomEvent('sagel:restriction', { detail: { restricted: true, message: alertInfo.message } }));
+        }
       }
       if (db) {
         await db.auth.signOut().catch(() => undefined);
@@ -109,14 +112,17 @@ export default function SchedulerApp() {
           setProfile(sessionRes.profile);
           setSchedule(sessionRes.schedule ?? []);
           setAuthAlert(null);
+          window.dispatchEvent(new CustomEvent('sagel:restriction', { detail: { restricted: false } }));
         } else {
           setProfile(null);
           setSchedule([]);
           if (sessionRes.blockedReason === 'restricted') {
+            const msg = sessionRes.message ?? RESTRICTED_STUDENT_MESSAGE;
             setAuthAlert({
               code: 'ACCOUNT_RESTRICTED',
-              message: sessionRes.message ?? RESTRICTED_STUDENT_MESSAGE,
+              message: msg,
             });
+            window.dispatchEvent(new CustomEvent('sagel:restriction', { detail: { restricted: true, message: msg } }));
           } else if (sessionRes.blockedReason === 'inactive' && sessionRes.message) {
             setAuthAlert({ code: 'ACCOUNT_INACTIVE', message: sessionRes.message });
           } else {
@@ -135,6 +141,21 @@ export default function SchedulerApp() {
       cancelled = true;
     };
   }, [db, attempt]);
+
+  // مزامنة فورية إذا ظهر تقييد نشط من واجهة SulTeX أثناء فتح الجلسة
+  useEffect(() => {
+    const onRestriction = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ restricted?: boolean; message?: string }>).detail;
+      if (detail?.restricted && profile) {
+        void handleRevoked(false, {
+          code: 'ACCOUNT_RESTRICTED',
+          message: detail.message ?? RESTRICTED_STUDENT_MESSAGE,
+        });
+      }
+    };
+    window.addEventListener('sagel:restriction', onRestriction);
+    return () => window.removeEventListener('sagel:restriction', onRestriction);
+  }, [profile, handleRevoked]);
 
   // إعادة التحقق من الجلسة عند العودة للتبويب أو تصفير كلمة السر من الإدارة
   useEffect(() => {

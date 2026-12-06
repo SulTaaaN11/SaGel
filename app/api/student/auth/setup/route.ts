@@ -6,8 +6,11 @@ import type { Json } from '@/lib/database.types';
 import { getStudentSessionSecret } from '@/lib/env.server';
 import {
   attachSupabaseUserSession,
+  buildRestrictedLockedResponse,
+  checkActiveDeviceRestriction,
   checkCredentialCooldown,
   clearStudentFailures,
+  clearStudentRestrictionCookie,
   consumeEndpointRateLimit,
   fetchSafeStudentBundle,
   hashStudentPassword,
@@ -18,7 +21,6 @@ import {
 } from '@/lib/student-auth.server';
 import {
   INACTIVE_STUDENT_MESSAGE,
-  RESTRICTED_STUDENT_MESSAGE,
   validateStudentCode,
   validateStudentPassword,
 } from '@/lib/student-validation';
@@ -51,6 +53,11 @@ export async function POST(req: Request) {
       },
       { status: 429, headers: { 'Retry-After': String(Math.max(1, ipRate.retryAfter)), 'Cache-Control': 'no-store' } },
     );
+  }
+
+  const deviceLock = await checkActiveDeviceRestriction();
+  if (deviceLock.restricted) {
+    return buildRestrictedLockedResponse(deviceLock.studentId);
   }
 
   const json = await readJsonBody(req);
@@ -106,10 +113,7 @@ export async function POST(req: Request) {
 
   if (existingStu.data) {
     if (existingStu.data.access_role === 'restricted') {
-      return NextResponse.json(
-        { ok: false, code: 'ACCOUNT_RESTRICTED', message: RESTRICTED_STUDENT_MESSAGE },
-        { status: 403, headers: { 'Cache-Control': 'no-store' } },
-      );
+      return buildRestrictedLockedResponse(existingStu.data.id);
     }
     if (existingStu.data.is_active === false) {
       return NextResponse.json(
@@ -339,6 +343,7 @@ export async function POST(req: Request) {
     { ok: true, profile: bundle.profile, schedule: bundle.schedule },
     { headers: { 'Cache-Control': 'no-store' } },
   );
+  if (deviceLock.hadCookie) clearStudentRestrictionCookie(res);
   await issueStudentSessionCookie(res, targetStudentId, sessionVersion);
   await attachSupabaseUserSession(res, targetStudentId);
   return res;

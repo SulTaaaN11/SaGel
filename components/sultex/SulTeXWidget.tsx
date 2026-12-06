@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { usePathname } from 'next/navigation';
+import { RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
 import {
   type SulTeXChatPayload,
   type SulTeXContextBar,
@@ -14,6 +15,7 @@ import SulTeXChatPanel, { type SulTeXUiMessage } from './SulTeXChatPanel';
 const IDLE_HINTS = [
   'SulTeX · جاهز لمراجعة جدولك',
   'اسألني عن أقرب معاد جاي أو جدول بكرة',
+  'فاضي في أيام معينة؟ قولي وأوزّعلك المواد',
   'محتاج مواعيد دكتور أو معيد؟ اسأل SulTeX',
 ] as const;
 
@@ -121,6 +123,7 @@ export default function SulTeXWidget() {
   });
   const rafRef = useRef<number | null>(null);
   const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const quotaEpochRef = useRef(0);
 
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
@@ -131,14 +134,18 @@ export default function SulTeXWidget() {
 
   const [viewportMetrics, setViewportMetrics] = useState({ width: 1280, height: 800, offsetTop: 0 });
   const [authenticated, setAuthenticated] = useState(false);
+  const [restricted, setRestricted] = useState(false);
+  const [restrictionMessage, setRestrictionMessage] = useState<string | null>(null);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [sending, setSending] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<SulTeXUiMessage[]>([]);
   const [suggestions, setSuggestions] = useState<string[]>([
-    'أقرب معاد جاي عندي إيه؟',
+    'عليا إيه النهاردة؟',
     'عندي إيه بكرة؟',
+    'في تعارض في جدولي؟',
     'أوقات فراغي إيه؟',
+    'فاضي السبت، أحضر إيه؟',
   ]);
   const [quota, setQuota] = useState<SulTeXQuotaState | null>(null);
   const [context, setContext] = useState<SulTeXContextBar | null>(null);
@@ -262,13 +269,17 @@ export default function SulTeXWidget() {
 
   const refreshStatus = useCallback(async () => {
     if (isAdminRoute) return;
+    const reqEpoch = quotaEpochRef.current;
     setLoadingStatus(true);
     try {
       const res = await fetch('/api/sultex/status', { cache: 'no-store', credentials: 'same-origin' });
       const data = (await res.json().catch(() => null)) as SulTeXStatusPayload | null;
       if (!res.ok || !data || !data.ok) return;
+      if (reqEpoch !== quotaEpochRef.current) return;
 
       setAuthenticated(data.authenticated);
+      setRestricted(Boolean(data.restricted));
+      setRestrictionMessage(data.restricted ? (data.restrictionMessage ?? RESTRICTED_STUDENT_MESSAGE) : null);
       setContext(data.context);
       setQuota(data.quota);
       if (Array.isArray(data.suggestions) && data.suggestions.length > 0) {
@@ -304,8 +315,25 @@ export default function SulTeXWidget() {
     const onFocus = () => {
       void refreshStatus();
     };
+    const onRestriction = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ restricted?: boolean; message?: string }>).detail;
+      if (!detail) return;
+      if (detail.restricted) {
+        setRestricted(true);
+        setAuthenticated(false);
+        setQuota(null);
+        setRestrictionMessage(detail.message ?? RESTRICTED_STUDENT_MESSAGE);
+      } else {
+        setRestricted(false);
+        setRestrictionMessage(null);
+      }
+    };
     window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
+    window.addEventListener('sagel:restriction', onRestriction);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('sagel:restriction', onRestriction);
+    };
   }, [refreshStatus]);
 
   // حفظ رسائل اليوم في الجلسة الحالية فقط لبقاء القراءة متاحة دون تخزين الرصيد
@@ -468,7 +496,7 @@ export default function SulTeXWidget() {
 
   async function sendMessage(overrideText?: string) {
     const raw = (overrideText ?? input).trim();
-    if (!raw || sending) return;
+    if (!raw || sending || restricted) return;
 
     const userMsg: SulTeXUiMessage = {
       id: `u-${Date.now()}`,
@@ -481,11 +509,15 @@ export default function SulTeXWidget() {
     setSending(true);
 
     try {
+      const lastAssistantText = [...messages].reverse().find((m) => m.role === 'assistant')?.text;
       const res = await fetch('/api/sultex/chat', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: raw }),
+        body: JSON.stringify({
+          message: raw,
+          ...(lastAssistantText ? { lastReply: lastAssistantText.slice(0, 260) } : {}),
+        }),
       });
       const json = (await res.json().catch(() => null)) as
         | SulTeXChatPayload
@@ -493,8 +525,19 @@ export default function SulTeXWidget() {
         | null;
 
       if (!res.ok || !json || !json.ok) {
-        const errPayload = json as { message?: string; quota?: SulTeXQuotaState } | null;
-        if (errPayload?.quota) setQuota(errPayload.quota);
+        const errPayload = json as { code?: string; message?: string; quota?: SulTeXQuotaState } | null;
+        if (errPayload?.quota) {
+          quotaEpochRef.current += 1;
+          setQuota(errPayload.quota);
+        }
+        if (res.status === 403 || errPayload?.code === 'ACCOUNT_RESTRICTED') {
+          const msg = errPayload?.message ?? RESTRICTED_STUDENT_MESSAGE;
+          setRestricted(true);
+          setAuthenticated(false);
+          setQuota(null);
+          setRestrictionMessage(msg);
+          window.dispatchEvent(new CustomEvent('sagel:restriction', { detail: { restricted: true, message: msg } }));
+        }
         setMessages((prev) => [
           ...prev,
           {
@@ -507,6 +550,7 @@ export default function SulTeXWidget() {
         return;
       }
 
+      quotaEpochRef.current += 1;
       setAuthenticated(json.authenticated);
       setContext(json.context);
       setQuota(json.quota);
@@ -592,16 +636,18 @@ export default function SulTeXWidget() {
         aria-expanded={open}
         title="SulTeX"
       >
-        <span className="sultex-orb-caustic" aria-hidden="true" />
         <span className="sultex-orb-ring" aria-hidden="true" />
-        <span className="sultex-orb-core" aria-hidden="true">
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 3a9 9 0 0 1 9 9" />
-            <path d="M5 12a7 7 0 0 0 7 7" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
+        <span className="sultex-orb-media" aria-hidden="true">
+          <img
+            src="/brand/sultex-logo.png"
+            alt=""
+            width={60}
+            height={60}
+            decoding="async"
+            draggable={false}
+            className="sultex-orb-img"
+          />
         </span>
-        <span className="sultex-orb-label">SulTeX</span>
       </button>
 
       <SulTeXChatPanel
@@ -610,6 +656,8 @@ export default function SulTeXWidget() {
         viewportHeight={viewportMetrics.height}
         viewportOffsetTop={viewportMetrics.offsetTop}
         authenticated={authenticated}
+        restricted={restricted}
+        restrictionMessage={restrictionMessage}
         loadingStatus={loadingStatus}
         sending={sending}
         input={input}

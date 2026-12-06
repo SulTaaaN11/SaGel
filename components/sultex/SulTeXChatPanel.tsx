@@ -5,6 +5,7 @@ import type { FormEvent, KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { IconClose } from '@/components/Icons';
 import { acquireBodyScrollLock } from '@/lib/scroll-lock';
+import { RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
 import {
   SULTEX_DAILY_LIMIT,
   SULTEX_MAX_MESSAGE_LENGTH,
@@ -28,6 +29,8 @@ type Props = {
   viewportHeight: number;
   viewportOffsetTop: number;
   authenticated: boolean;
+  restricted?: boolean;
+  restrictionMessage?: string | null;
   loadingStatus: boolean;
   sending: boolean;
   input: string;
@@ -96,6 +99,8 @@ export default function SulTeXChatPanel({
   viewportHeight,
   viewportOffsetTop,
   authenticated,
+  restricted = false,
+  restrictionMessage = null,
   loadingStatus,
   sending,
   input,
@@ -148,6 +153,7 @@ export default function SulTeXChatPanel({
   if (!open) return null;
 
   const noLimit = Boolean(quota?.noLimit);
+  const isRestrictedLocked = Boolean(restricted);
   const exhausted = noLimit ? false : Boolean(quota?.exhausted);
   const remaining = noLimit ? null : (quota?.remaining ?? SULTEX_DAILY_LIMIT);
   const limit = noLimit ? null : (quota?.limit ?? SULTEX_DAILY_LIMIT);
@@ -155,7 +161,7 @@ export default function SulTeXChatPanel({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (sending || exhausted) return;
+    if (sending || exhausted || isRestrictedLocked) return;
     if (!input.trim()) return;
     onSend();
   }
@@ -163,7 +169,7 @@ export default function SulTeXChatPanel({
   function handleInputKeyDown(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      if (!sending && !exhausted && input.trim()) {
+      if (!sending && !exhausted && !isRestrictedLocked && input.trim()) {
         onSend();
       }
     }
@@ -204,7 +210,15 @@ export default function SulTeXChatPanel({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5">
               <span className="sultex-mini-orb" aria-hidden="true">
-                <span className="sultex-mini-core" />
+                <img
+                  src="/brand/sultex-logo.png"
+                  alt=""
+                  width={32}
+                  height={32}
+                  decoding="async"
+                  draggable={false}
+                  className="sultex-orb-img"
+                />
               </span>
               <div>
                 <h2 id={titleId} className="text-sm font-bold text-slate-100">
@@ -256,9 +270,13 @@ export default function SulTeXChatPanel({
               ) : null}
             </div>
 
-            {authenticated ? (
+            {isRestrictedLocked ? (
+              <span className="sultex-quota-pill" data-tone="empty">
+                حساب مقيّد
+              </span>
+            ) : authenticated ? (
               noLimit ? (
-                <span className="sultex-quota-pill tabular-nums" data-tone="ok">
+                <span className="sultex-quota-pill tabular-nums" data-tone="nolimit">
                   بلا حدود · اليوم {quota?.used ?? 0}
                 </span>
               ) : (
@@ -286,8 +304,8 @@ export default function SulTeXChatPanel({
               <p className="text-sm font-bold text-slate-100">{welcomeText}</p>
               <p className="mt-1 text-xs leading-relaxed text-slate-300">
                 {authenticated
-                  ? 'اسألني بالعامية أو الإنجليزي عن جدول النهاردة وبكرة، تعارضاتك، مقارنة السكاشن، أوقات فراغك، أو مواعيد أي دكتور ومعيد.'
-                  : 'لعرض مواعيدك الخاصة، فحص التعارضات، ومقارنة السكاشن مع رصيد 7 رسائل يومياً، سجّل دخولك الأول من بوابة الطلاب.'}
+                  ? 'اسألني عن جدول النهاردة وبكرة، تعارضاتك، مقارنة السكاشن، أوقات فراغك، توزيع المواد على أيام فراغك، أو مواعيد أي دكتور ومعيد داخل SaGel.'
+                  : 'لعرض مواعيدك الخاصة، فحص التعارضات، مقارنة السكاشن، وتخطيط أيام فراغك برصيد 7 رسائل يومياً، سجّل دخولك الأول من بوابة الطلاب.'}
               </p>
 
               {!authenticated ? (
@@ -305,7 +323,7 @@ export default function SulTeXChatPanel({
                     type="button"
                     className="sultex-chip"
                     onClick={() => onSend(s)}
-                    disabled={sending || exhausted}
+                    disabled={sending || exhausted || isRestrictedLocked}
                   >
                     {s}
                   </button>
@@ -348,9 +366,15 @@ export default function SulTeXChatPanel({
         </div>
 
         <footer className="sultex-chat-footer">
-          {authenticated && exhausted ? (
+          {isRestrictedLocked ? (
+            <div className="sultex-quota-banner" role="alert">
+              <p className="text-xs font-semibold text-rose-200">
+                التقييد مفعّل: {restrictionMessage ?? RESTRICTED_STUDENT_MESSAGE}. لا يمكن الدخول أو الكتابة إلا بعد فك التقييد من الإدارة.
+              </p>
+            </div>
+          ) : authenticated && exhausted ? (
             <div className="sultex-quota-banner" role="status">
-              <p className="text-xs font-semibold text-amber-200">
+              <p className="text-xs font-semibold text-rose-200">
                 اكتمل رصيد اليوم ({limit}/{limit} رسائل). يتجدد رصيدك غداً بتوقيت القاهرة، وتظل محادثة اليوم متاحة للقراءة.
               </p>
             </div>
@@ -365,7 +389,7 @@ export default function SulTeXChatPanel({
             </div>
           ) : null}
 
-          {messages.length > 0 && !exhausted ? (
+          {messages.length > 0 && !exhausted && !isRestrictedLocked ? (
             <div className="mb-2 flex gap-1.5 overflow-x-auto overflow-y-hidden pb-0.5">
               {suggestions.slice(0, 3).map((s) => (
                 <button
@@ -373,7 +397,7 @@ export default function SulTeXChatPanel({
                   type="button"
                   className="sultex-chip shrink-0"
                   onClick={() => onSend(s)}
-                  disabled={sending}
+                  disabled={sending || isRestrictedLocked}
                 >
                   {s}
                 </button>
@@ -387,23 +411,25 @@ export default function SulTeXChatPanel({
               type="text"
               className="input glass-input text-sm"
               placeholder={
-                exhausted
-                  ? 'يتجدد الرصيد غداً بتوقيت القاهرة'
-                  : authenticated
-                    ? 'اسأل SulTeX عن موعد أو دكتور...'
-                    : 'اسأل عن التسجيل أو المساعد...'
+                isRestrictedLocked
+                  ? 'التقييد مفعّل — لا يمكن الكتابة حتى فك التقييد من الإدارة'
+                  : exhausted
+                    ? 'يتجدد الرصيد غداً بتوقيت القاهرة'
+                    : authenticated
+                      ? 'اسأل SulTeX عن موعد أو دكتور...'
+                      : 'اسأل عن التسجيل أو المساعد...'
               }
               value={input}
               onChange={(e) => onInputChange(e.target.value.slice(0, SULTEX_MAX_MESSAGE_LENGTH))}
               onKeyDown={handleInputKeyDown}
               maxLength={SULTEX_MAX_MESSAGE_LENGTH}
-              disabled={sending || exhausted}
+              disabled={sending || exhausted || isRestrictedLocked}
               aria-label="رسالتك إلى SulTeX"
             />
             <button
               type="submit"
               className="btn btn-accent btn-sm shrink-0"
-              disabled={sending || exhausted || !input.trim()}
+              disabled={sending || exhausted || isRestrictedLocked || !input.trim()}
             >
               إرسال
             </button>

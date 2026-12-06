@@ -1,5 +1,5 @@
 /* SaGel Service Worker — Static assets only; strict NetworkOnly for APIs, student data, & Supabase */
-const CACHE_NAME = 'sagel-static-v1';
+const CACHE_NAME = 'sagel-static-v2';
 
 const PRECACHE_ASSETS = [
   '/offline.html',
@@ -7,6 +7,7 @@ const PRECACHE_ASSETS = [
   '/icons/icon-512.png',
   '/icons/apple-touch-icon.png',
   '/brand/sagel-logo.png',
+  '/brand/sultex-logo.png',
 ];
 
 self.addEventListener('install', (event) => {

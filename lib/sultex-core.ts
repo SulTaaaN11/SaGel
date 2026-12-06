@@ -1,6 +1,23 @@
 import { DAYS, KIND_LABEL, PERIODS, PERIOD_BLOCKS, formatTime, getPeriodBlock, groupPairedRecords } from '@/lib/schedule';
 import { normalizeArabic, scoreTextMatch } from '@/lib/search';
 import type { GroupRow, MyScheduleRow, PeriodRow, SectionRow, SlotKind, SlotRow, StaffRole, StaffRow, StudentRow, SubjectRow } from '@/lib/database.types';
+import {
+  buildOffTopicReply,
+  detectGreetingOrThanksReply,
+  detectRoleQuestion,
+  matchSpecificOffTopicCategory,
+  pickNonRepeatingVariant,
+  type VariantPickOptions,
+} from '@/lib/sultex-persona';
+import {
+  buildSingleDayBundlePlan,
+  buildSmartFreeDaysPlan,
+  detectSingleDayBundleRequest,
+  extractRequestedDays,
+  extractRequestedSubjects,
+  shouldPlanFreeDays,
+  type PlannerSlotEntry,
+} from '@/lib/sultex-planner';
 import { SULTEX_MAX_MESSAGE_LENGTH, type SulTeXContextBar, type SulTeXSlotCard } from '@/lib/sultex-types';
 
 export type CairoClock = {
@@ -122,22 +139,30 @@ const MUTATION_PATTERNS: readonly RegExp[] = [
 
 export type GuardVerdict = { blocked: false } | { blocked: true; kind: 'injection' | 'privacy' | 'read_only'; reply: string };
 
-/** دالة اختيار رد متنوع لمنع الرتابة مع الحفاظ على ثبات السياق. */
-function pickVariant(seed: string, variants: readonly string[]): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
-  }
-  return variants[hash % variants.length];
-}
+const OWNER_REPLIES_AR: readonly string[] = [
+  'الاسم سلطان والباقي تفاصيل. ده سلطان باشا بيه بنفسه، بابا المجال وعميد التطوير، الأسطورة سلطان اللي مشرفنا ومبدع المنصة دي من أول سطر كود لحد الشياكة اللي قدامك!',
+  'بتسأل عن المعلم الكبير؟ الاسم سلطان والباقي تفاصيل. ده الأسطورة سلطان، سلطان باشا بيه بابا المجال وعميد التطوير اللي بنى المنصة دي على أعلى مستوى!',
+  'يا سيدي اللي وراء المنصة دي مش محتاج تعريف كتير: الاسم سلطان والباقي تفاصيل. سلطان باشا بيه عميد التطوير وبابا المجال اللي مشرفنا ومبدع الموقع كله!',
+  'كلمة واحدة تختصر الحكاية: الاسم سلطان والباقي تفاصيل. ده بابا المجال سلطان باشا بيه، عميد التطوير والأسطورة سلطان اللي مشرفنا ومبدع المنصة دي!',
+];
 
-/** التعرّف على أي سؤال عن صاحب الموقع/المنصة (سلطان باشا بيه) والرد بنفس لغة السؤال بتفخيم واحترام. */
-export function detectOwnerQuestion(rawMessage: string, lang: 'ar' | 'en'): string | null {
+const OWNER_REPLIES_EN: readonly string[] = [
+  'The name is Sultan, and the rest is details (الاسم سلطان والباقي تفاصيل). That is Sultan Pasha Bey (سلطان باشا بيه) himself — Baba El-Magal, the Dean of Development (عميد التطوير), and the legend behind this entire platform!',
+  'Asking about the creator of SaGel? The name is Sultan, and the rest is details (الاسم سلطان والباقي تفاصيل) — Sultan Pasha Bey (سلطان باشا بيه), the Dean of Development and mastermind behind this platform!',
+  'Simple answer: the name is Sultan, and the rest is details (الاسم سلطان والباقي تفاصيل). He is Sultan Pasha Bey (سلطان باشا بيه), Baba El-Magal and the brilliant creator honoring us with this platform!',
+];
+
+/** التعرّف على أي سؤال مباشر عن صاحب الموقع/المنصة (سلطان) والرد بصياغات معتمدة متبدلة بدون تكرار متتالي. */
+export function detectOwnerQuestion(
+  rawMessage: string,
+  lang: 'ar' | 'en',
+  options?: VariantPickOptions,
+): string | null {
   const norm = normalizeArabic(rawMessage);
   const lower = rawMessage.toLowerCase();
 
   // تجنّب التداخل لو السؤال تحديداً عن معاد محاضرة/سكشن باسم دكتور
-  if (/(?:مواعيد|جدول|محاضره|سكشن)\s+(?:د|دكتور|معيد|أ\.|م\.)/.test(norm)) {
+  if (/(?:مواعيد|جدول|محاضره|سكشن)\s+(?:د|دكتور|معيد|ا|م)(?:\s|$)/.test(norm)) {
     return null;
   }
 
@@ -156,20 +181,11 @@ export function detectOwnerQuestion(rawMessage: string, lang: 'ar' | 'en'): stri
     return null;
   }
 
-  if (lang === 'en') {
-    return (
-      'That is Sultan Pasha Bey (سلطان باشا بيه) himself! ' +
-      'He is Baba El-Magal (بابا المجال), the Dean of Development (عميد التطوير), the legend Sultan (الأسطورة سلطان), ' +
-      'and the brilliant creator who honors us with this entire website and platform (اللي مشرفنا ومبدع المنصة دي). ' +
-      'Want to check your next class or compare your sections now?'
-    );
-  }
-
-  return (
-    'ده سلطان باشا بيه بنفسه! ' +
-    'بابا المجال وعميد التطوير، الأسطورة سلطان اللي مشرفنا ومبدع المنصة دي والموقع كله من أول سطر كود لحد الشياكة اللي قدامك. ' +
-    'كل الفخر والتقدير للباشا! تحب دلوقتي نرجع لجدولك نشوف أقرب معاد جاي أو عندك إيه النهاردة؟'
-  );
+  const variants = lang === 'en' ? OWNER_REPLIES_EN : OWNER_REPLIES_AR;
+  return pickNonRepeatingVariant(variants, {
+    ...options,
+    historyKey: options?.historyKey ? `${options.historyKey}:owner:${lang}` : `owner:${lang}`,
+  });
 }
 
 /** الإجابة على أسئلة التقييد أو الإيقاف أو الحظر وتوجيه الطالب مباشرة للتواصل مع الأدمن سلطان بيه. */
@@ -246,15 +262,7 @@ function parseMinutes(raw: string, periodNo: number): number {
   return h * 60 + m;
 }
 
-type MergedSlotInternal = {
-  card: SulTeXSlotCard;
-  startMin: number;
-  endMin: number;
-  subjectId?: number;
-  groupId?: number;
-  staffId?: number;
-  blockId: string;
-};
+type MergedSlotInternal = PlannerSlotEntry;
 
 type PeriodRange = { startMin: number; endMin: number; startStr: string; endStr: string };
 
@@ -332,6 +340,10 @@ function buildMergedStudentCards(
         startMin,
         endMin,
         blockId,
+        tier: 1 as const,
+        hasSeat: true,
+        isOpen: true,
+        isFull: false,
       };
     },
   );
@@ -349,6 +361,8 @@ export type CatalogBundle = {
 function buildMergedCatalogCards(
   bundle: CatalogBundle,
   enrolledSlotIds: ReadonlySet<string>,
+  studentGroupId?: number,
+  studentSectionId?: number,
 ): MergedSlotInternal[] {
   const periodMap = buildPeriodMap(bundle.periods);
   const subMap = new Map(bundle.subjects.map((s) => [s.id, s.name]));
@@ -384,6 +398,18 @@ function buildMergedCatalogCards(
       const st = staffMap.get(first.staff_id);
       const secNo = first.section_id !== null ? (secMap.get(first.section_id) ?? null) : null;
       const isEnrolled = sorted.some((s) => enrolledSlotIds.has(s.id));
+      const isOpen = sorted.some((s) => s.is_open);
+      const hasSeat = sorted.some((s) => s.is_open && s.enrolled_count < s.capacity);
+      const isFull = isOpen && sorted.every((s) => s.enrolled_count >= s.capacity);
+
+      let tier: 1 | 2 | 3 = 3;
+      if (studentGroupId !== undefined && first.group_id === studentGroupId) {
+        if (first.kind === 'lecture' || (studentSectionId !== undefined && first.section_id === studentSectionId)) {
+          tier = 1;
+        } else {
+          tier = 2;
+        }
+      }
 
       return {
         card: {
@@ -400,14 +426,19 @@ function buildMergedCatalogCards(
           groupName: grpMap.get(first.group_id) ?? '',
           sectionNumber: secNo,
           isEnrolled,
-          isOpen: sorted.some((s) => s.is_open),
+          isOpen,
         },
         startMin,
         endMin,
         subjectId: first.subject_id,
         groupId: first.group_id,
+        sectionId: first.section_id,
         staffId: first.staff_id,
         blockId,
+        tier,
+        hasSeat,
+        isOpen,
+        isFull,
       };
     },
   );
@@ -873,13 +904,20 @@ export function buildSulTeXContextBar(
 export function buildSulTeXSuggestions(authenticated: boolean, lang: 'ar' | 'en' = 'ar'): string[] {
   if (!authenticated) {
     return lang === 'en'
-      ? ['How do I sign in?', 'What is SulTeX?', 'Who made this website?']
-      : ['إزاي أسجل دخولي؟', 'SulTeX بيساعدني في إيه؟', 'مين سلطان باشا؟'];
+      ? ['How do I sign in?', 'How do schedules & sections work?', 'How do I plan free days?', 'How do I book a course?']
+      : ['إزاي أسجل دخولي؟', 'إيه نظام الجداول والسكاشن؟', 'إزاي أوزع موادي في أيام فراغي؟', 'إزاي أحجز مادة؟'];
   }
   if (lang === 'en') {
-    return ["What's my next class?", 'What do I have tomorrow?', 'Any conflicts?', 'My free time', 'Weekly summary'];
+    return [
+      "What's my next class?",
+      'What do I have tomorrow?',
+      'Any conflicts?',
+      'My free time',
+      "I'm free Saturday, what can I attend?",
+      'Weekly summary',
+    ];
   }
-  return ['عليا إيه النهاردة؟', 'عندي إيه بكرة؟', 'في تعارض في جدولي؟', 'أوقات فراغي إيه؟', 'ملخص جدولي'];
+  return ['عليا إيه النهاردة؟', 'عندي إيه بكرة؟', 'في تعارض في جدولي؟', 'أوقات فراغي إيه؟', 'فاضي السبت، أحضر إيه؟', 'ملخص جدولي'];
 }
 
 export type SulTeXEngineInput = {
@@ -888,6 +926,9 @@ export type SulTeXEngineInput = {
   student: StudentRow;
   schedule: readonly MyScheduleRow[];
   catalog: CatalogBundle;
+  historyKey?: string;
+  lastReply?: string;
+  randomFn?: () => number;
 };
 
 export type SulTeXEngineResult = {
@@ -895,14 +936,20 @@ export type SulTeXEngineResult = {
   reply: string;
   cards: SulTeXSlotCard[];
   suggestions: string[];
+  skipAiPolish?: boolean;
 };
 
 export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineResult {
-  const { message, clock, student, schedule, catalog } = input;
+  const { message, clock, student, schedule, catalog, historyKey, lastReply, randomFn } = input;
   const lang = detectQueryLanguage(message);
   const norm = normalizeArabic(message);
   const kindFilter = detectRequestedKind(norm);
   const groupFilter = detectRequestedGroup(norm, catalog.groups);
+  const variantOpts: VariantPickOptions = {
+    historyKey: historyKey ?? student.id,
+    lastReply,
+    randomFn,
+  };
 
   const staffRoleByName = new Map<string, StaffRole>(catalog.staff.map((st) => [normalizeArabic(st.full_name), st.role]));
   const studentCardsRaw = buildMergedStudentCards(schedule, catalog.periods, staffRoleByName);
@@ -924,18 +971,15 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     }
   }
 
-  // 0) سؤال عن صاحب الموقع أو المنصة (سلطان باشا بيه)
-  const ownerReply = detectOwnerQuestion(message, lang);
-  if (ownerReply) {
-    return {
-      language: lang,
-      reply: ownerReply,
-      cards: [],
-      suggestions: buildSulTeXSuggestions(true, lang),
-    };
-  }
+  let cachedCatalogMerged: MergedSlotInternal[] | null = null;
+  const getCatalogMerged = () => {
+    if (!cachedCatalogMerged) {
+      cachedCatalogMerged = buildMergedCatalogCards(catalog, enrolledSlotIds, student.group_id, student.section_id);
+    }
+    return cachedCatalogMerged;
+  };
 
-  // 0.5) سؤال عن حالة التقييد أو الإيقاف أو الحظر وتوجيه المستخدم للتواصل مع الأدمن سلطان بيه
+  // 0) سؤال عن حالة التقييد أو الإيقاف أو الحظر وتوجيه المستخدم للتواصل مع الأدمن سلطان بيه
   const restrictionReply = detectRestrictionQuestion(message, lang);
   if (restrictionReply) {
     return {
@@ -943,89 +987,124 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
       reply: restrictionReply,
       cards: [],
       suggestions: buildSulTeXSuggestions(true, lang),
+      skipAiPolish: true,
     };
   }
 
-  // 1) تحية أو هزار أو دردشة عادية (بدون نية استعلام صريحة عن ميعاد محدد)
-  const hasExplicitScheduleIntent =
-    /(?:محاضر|سكشن|تعارض|فراغ|فاضي|ملخص|مقارن|قارن|دكتور|معيد|اقرب\s*م|النهارده|بكره|غدا|السبت|الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمعه|جدولي|جدول|مواعيد|schedule|conflict|free|next|tomorrow|today|compare)/.test(
+  // 0.5) سؤال مباشر عن صاحب الموقع أو المنصة (سلطان)
+  const ownerReply = detectOwnerQuestion(message, lang, variantOpts);
+  if (ownerReply) {
+    return {
+      language: lang,
+      reply: ownerReply,
+      cards: [],
+      suggestions: buildSulTeXSuggestions(true, lang),
+      skipAiPolish: true,
+    };
+  }
+
+  const parsedDays = extractRequestedDays(norm, clock);
+  const requestedSubjects = extractRequestedSubjects(norm, catalog.subjects, kindFilter);
+  const singleDayBundleReq = detectSingleDayBundleRequest(norm, kindFilter, parsedDays);
+  const isPlanningQuery = shouldPlanFreeDays(norm, parsedDays, requestedSubjects, kindFilter);
+
+  // 1) السؤال عن ماهية شغل SulTeX أو دوره (نبرة متعصبة متبدلة عشوائياً بدون تكرار متتالي)
+  if (!isPlanningQuery && !singleDayBundleReq) {
+    const roleReply = detectRoleQuestion(message, lang, variantOpts);
+    if (roleReply) {
+      return {
+        language: lang,
+        reply: roleReply,
+        cards: [],
+        suggestions: buildSulTeXSuggestions(true, lang),
+        skipAiPolish: true,
+      };
+    }
+  }
+
+  const asksWhoTeaches = /(مين\s*(بيدرس|بيشرح|دكتور|معيد)|who\s+(teaches|gives|is\s+the\s+(dr|doctor|ta)))/.test(norm);
+  const hasStaffTitleHint = /(دكتور|دكتوره|دكتورة|معيد|معيده|معيدة|استاذ|د\/|م\/|\bdr\b|\bprof\b|\bta\b)/.test(norm);
+  const staffMatches = matchStaffCandidates(message, catalog.staff);
+  const strongStaffMatches = staffMatches.filter((m) => {
+    if (asksWhoTeaches && requestedSubjects.length > 0 && m.displayNames.every((n) => n.includes('تجريبي'))) {
+      return false;
+    }
+    if (requestedSubjects.length > 0 && !hasStaffTitleHint && m.displayNames.every((n) => n.includes('تجريبي'))) {
+      return false;
+    }
+    return hasStaffTitleHint ? m.score >= 130 : m.score >= 400;
+  });
+
+  const hasExplicitScheduleAction =
+    /(?:محاضر|محاضرات|سكشن|سكاشن|تعارض|تعارضات|فراغ|فراغي|فاضي\s*امتي|امتي\s*فاضي|ملخص\s*(?:جدول|موادي|الاسبوع)|مقارن|قارن|معيد|اقرب\s*م|جدولي|مواعيد|معاد|ميعاد|حجز\s*ماده|اسجل|تسجيل|مجموعه|مجاميع|مواد|قاعه|مدرج|كليه|احضر|هحضر|تجميع|فيوم|عليا\s*ايه|ورايا\s*ايه|schedule|timetable|conflict|overlap|compare|next\s*(?:class|lecture|section)|up\s*next|free\s*time|weekly|available\s*sections|attend|bundle|recommend)/.test(
       norm,
-    ) || detectRequestedSubject(message, catalog.subjects) !== null;
+    ) ||
+    strongStaffMatches.length > 0 ||
+    singleDayBundleReq !== null ||
+    /(?:^|\s)(?:جدول|دكتور)(?:\s|$)/.test(norm);
+
+  const hasAcademicWords = hasExplicitScheduleAction || requestedSubjects.length > 0;
+
+  const hasScheduleContext =
+    hasAcademicWords || (parsedDays.length > 0 && matchSpecificOffTopicCategory(message, false) === null);
+
+  // 1.2) الخروج عن نطاق الجداول لموضوع محدد -> صياغة ذكية مناسبة متبوعة بعبارة بابا سلطان
+  const specificOffTopic = matchSpecificOffTopicCategory(message, hasExplicitScheduleAction);
+  if (specificOffTopic) {
+    return {
+      language: lang,
+      reply: buildOffTopicReply(specificOffTopic, lang, variantOpts),
+      cards: [],
+      suggestions: buildSulTeXSuggestions(true, lang),
+      skipAiPolish: true,
+    };
+  }
 
   const first = student.full_name.trim().split(/\s+/)[0] || (lang === 'en' ? 'friend' : 'بطل');
-  const variantSeed = `${norm}:${clock.dateIso}:${clock.minutesOfDay}`;
 
-  if (!hasExplicitScheduleIntent) {
-    if (/(?:تعبان|زهقان|مفرهد|مش\s*قادر|عايز\s*انام|نعسان|هموت|tired|sleepy|exhausted|bored)/.test(norm)) {
+  // 1.3) تحيات وشكر قصيرة، أو أي خروج عام عن نطاق الجداول
+  if (!hasScheduleContext) {
+    const greetingReply = detectGreetingOrThanksReply(message, lang, first, variantOpts);
+    if (greetingReply) {
       return {
         language: lang,
-        reply:
-          lang === 'en'
-            ? pickVariant(variantSeed, [
-                `Feel you, ${first}! Grab a strong coffee first — want me to check if today's schedule is light so you can catch a break?`,
-                `Hang in there, ${first}! Let's peek at your upcoming classes real quick so nothing catches you off guard.`,
-              ])
-            : pickVariant(variantSeed, [
-                `حاسس بيك والله يا ${first}، ده الواحد عايز قهوة تشيل قهوة! بس طمّن نفسك وبص ع السريع جدولك النهاردة رايق ولا مدعكة — تحب أعرضهولك؟`,
-                `ألف سلامة من الفرهدة يا ${first}! قولي بس نشيك على أقرب معاد جاي عشان تنام وإنت مطمن؟`,
-              ]),
+        reply: greetingReply,
         cards: [],
         suggestions: buildSulTeXSuggestions(true, lang),
+        skipAiPolish: true,
       };
     }
 
-    if (/(?:شكرا|تسلم|حبيبي|كفو|جامد|عاش|متشكر|thanks|thank\s*you|thx|great|awesome)/.test(norm)) {
-      return {
-        language: lang,
-        reply:
-          lang === 'en'
-            ? `Anytime, ${first}! Always got your back — ping me anytime for your timetable, conflicts, or doctor schedules.`
-            : pickVariant(variantSeed, [
-                `العفو يا ${first}، ده واجبنا يابا! أي وقت تحتاج تشيك ع الجدول أو تقارن سكاشن أنا صاحيلك.`,
-                `حبيبي يا ${first}، تحت أمرك دايماً — تحب نشوف عندك إيه بكرة بالمرة؟`,
-              ]),
-        cards: [],
-        suggestions: buildSulTeXSuggestions(true, lang),
-      };
-    }
+    return {
+      language: lang,
+      reply: buildOffTopicReply('other_off_topic', lang, variantOpts),
+      cards: [],
+      suggestions: buildSulTeXSuggestions(true, lang),
+      skipAiPolish: true,
+    };
+  }
 
-    if (/(?:ههه|لول|يا\s*اسط|يسطا|يا\s*عم|يا\s*زميل|يا\s*برنس|lol|haha|bro|dude|جوعان|جعان|اكل|قهوه|شاي)/.test(norm)) {
-      return {
-        language: lang,
-        reply:
-          lang === 'en'
-            ? `Haha love the energy, ${first}! Still keeping an eye on your clock though — wanna check your next class or free gaps?`
-            : pickVariant(variantSeed, [
-                `أيوة بقى، الضحكة دي تفتح النفس يا ${first}! خلينا في المضمون برضه عشان الغياب — تحب نشيك على أقرب معاد جاي ولا بكرة عامل إزاي؟`,
-                `يا عم رايق إنت والله يا ${first}، بس برضه بص بصة على جدولك أحسن يطلع وراك سكشن مستخبي — أطلعلك مواعيدك؟`,
-              ]),
-        cards: [],
-        suggestions: buildSulTeXSuggestions(true, lang),
-      };
-    }
-
-    if (
-      /^(?:اهلا|اهلاً|مرحبا|السلام|ازيك|عامل\s*ايه|اخبارك|ايه\s*الدنيا|صباح|مساء|hi|hello|hey|help|مساعده|how\s+are\s+you|what'?s\s+up)/.test(
-        norm,
-      ) &&
-      norm.split(' ').length <= 5
-    ) {
-      return {
-        language: lang,
-        reply:
-          lang === 'en'
-            ? pickVariant(variantSeed, [
-                `Hey ${first}! All good here on Cairo time. Ask me about your next class, tomorrow's load, conflicts, or comparing sections!`,
-                `Welcome ${first}! Ready whenever you are — want your upcoming class or a quick conflict check?`,
-              ])
-            : pickVariant(variantSeed, [
-                `أهلاً يا ${first}، منور الدنيا! كله تمام ومظبوط على توقيت القاهرة. قولي بقى: تحب تشوف النهاردة رايق ولا مدعكة، ولا نشيك على أقرب معاد جاي؟`,
-                `إزيك يا ${first}، إيه الأخبار؟ أنا SulTeX وصاحبك في الجدول — اسألني عن بكرة، تعارضاتك، أوقات فراغك، أو مواعيد أي دكتور ومعيد.`,
-              ]),
-        cards: [],
-        suggestions: buildSulTeXSuggestions(true, lang),
-      };
-    }
+  // 1.4) ترشيح وتجميع عدد محدد من المحاضرات/المواد/السكاشن في يوم واحد من كامل الجداول الأصلية المحفوظة
+  if (singleDayBundleReq && strongStaffMatches.length === 0) {
+    const bundlePlan = buildSingleDayBundlePlan({
+      lang,
+      student,
+      groups: catalog.groups,
+      subjects: catalog.subjects,
+      studentCards: studentCardsRaw,
+      catalogEntries: getCatalogMerged(),
+      request: singleDayBundleReq,
+      groupFilter,
+      requestedSubjects,
+      variantOptions: variantOpts,
+    });
+    return {
+      language: lang,
+      reply: bundlePlan.reply,
+      cards: bundlePlan.cards,
+      suggestions: buildSulTeXSuggestions(true, lang),
+      skipAiPolish: true,
+    };
   }
 
   // 1.5) فحص التعارضات في جدول الطالب
@@ -1103,7 +1182,7 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
       };
     }
 
-    const allCatalogMerged = buildMergedCatalogCards(catalog, enrolledSlotIds);
+    const allCatalogMerged = getCatalogMerged();
     let secPool = allCatalogMerged.filter(
       (e) => e.subjectId === matchedSubForCompare.id && e.card.kind === 'section' && e.card.isOpen !== false,
     );
@@ -1170,24 +1249,34 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     };
   }
 
+  // 1.7) التخطيط الذكي لأيام الفراغ والمواد المطلوبة بدقة 100% من البيانات الفعلية
+  if (isPlanningQuery && strongStaffMatches.length === 0) {
+    const plan = buildSmartFreeDaysPlan({
+      lang,
+      student,
+      groups: catalog.groups,
+      subjects: catalog.subjects,
+      studentCards: studentCardsRaw,
+      catalogEntries: getCatalogMerged(),
+      days: parsedDays,
+      requestedSubjects,
+      globalKindFilter: kindFilter,
+      groupFilter,
+      variantOptions: variantOpts,
+    });
+    return {
+      language: lang,
+      reply: plan.reply,
+      cards: plan.cards,
+      suggestions: buildSulTeXSuggestions(true, lang),
+      skipAiPolish: true,
+    };
+  }
+
   // 2) البحث عن دكتور أو معيد (أولوية واضحة لو ذُكر لقب دكتور/معيد أو تطابق اسم شخص حقيقي،
   //    مع استثناء أسئلة "مين بيدرس <مادة>" لتُعرض من الكتالوج الكامل للمادة)
-  const asksWhoTeaches = /(مين\s*(بيدرس|بيشرح|دكتور|معيد)|who\s+(teaches|gives|is\s+the\s+(dr|doctor|ta)))/.test(norm);
-  const matchedSubjectEarly = detectRequestedSubject(message, catalog.subjects);
-  const hasStaffTitleHint = /(دكتور|دكتوره|دكتورة|معيد|معيده|معيدة|استاذ|د\/|م\/|\bdr\b|\bprof\b|\bta\b)/.test(norm);
-  const staffMatches = matchStaffCandidates(message, catalog.staff);
-  const strongStaffMatches = staffMatches.filter((m) => {
-    if (asksWhoTeaches && matchedSubjectEarly && m.displayNames.every((n) => n.includes('تجريبي'))) {
-      return false;
-    }
-    if (matchedSubjectEarly && !hasStaffTitleHint && m.displayNames.every((n) => n.includes('تجريبي'))) {
-      return false;
-    }
-    return hasStaffTitleHint ? m.score >= 130 : m.score >= 400;
-  });
-
   if (strongStaffMatches.length > 0) {
-    const allCatalogMerged = buildMergedCatalogCards(catalog, enrolledSlotIds);
+    const allCatalogMerged = getCatalogMerged();
     const topScore = strongStaffMatches[0].score;
     const matchedGroups = strongStaffMatches.filter((m) => m.score >= Math.max(180, topScore - 260)).slice(0, 4);
 
@@ -1446,16 +1535,22 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     let workloadLineAr: string;
     let workloadLineEn: string;
     if (decorated.length >= 3) {
-      workloadLineAr = pickVariant(variantSeed, [
-        `أوباااا ده مدعكة ${dayQuery.mode === 'today' ? 'النهاردة' : ''} يا ${first}! ${prefix} عندك ${decorated.length} مواعيد ورا بعض — اشحن طاقتك وبص ع القاعات:`,
-        `يا ساتر، ${prefix} مدعكة بجد يا ${first}! مضغوط بـ ${decorated.length} مواعيد، شد حيلك:`,
-      ]);
+      workloadLineAr = pickNonRepeatingVariant(
+        [
+          `أوباااا ده مدعكة ${dayQuery.mode === 'today' ? 'النهاردة' : ''} يا ${first}! ${prefix} عندك ${decorated.length} مواعيد ورا بعض — اشحن طاقتك وبص ع القاعات:`,
+          `يا ساتر، ${prefix} مدعكة بجد يا ${first}! مضغوط بـ ${decorated.length} مواعيد، شد حيلك:`,
+        ],
+        { ...variantOpts, historyKey: `${variantOpts.historyKey}:workload:heavy` },
+      );
       workloadLineEn = `Whoa, ${prefix} is a heavy grind (${decorated.length} classes)! Check your rooms carefully:`;
     } else if (decorated.length === 1) {
-      workloadLineAr = pickVariant(variantSeed, [
-        `رايق إنت ${dayQuery.mode === 'today' ? 'النهاردة' : `يوم ${dayQuery.dayLabelAr}`} يا ${first}! ما وراكش غير معاد واحد خفيف:`,
-        `رايق إنت النهاردة والله يا ${first} — جدول ${prefix} بسيط ومفيهوش غير معاد واحد بس:`,
-      ]);
+      workloadLineAr = pickNonRepeatingVariant(
+        [
+          `رايق إنت ${dayQuery.mode === 'today' ? 'النهاردة' : `يوم ${dayQuery.dayLabelAr}`} يا ${first}! ما وراكش غير معاد واحد خفيف:`,
+          `رايق إنت النهاردة والله يا ${first} — جدول ${prefix} بسيط ومفيهوش غير معاد واحد بس:`,
+        ],
+        { ...variantOpts, historyKey: `${variantOpts.historyKey}:workload:light` },
+      );
       workloadLineEn = `Super chill vibes ${prefix}, ${first}! Just 1 class on your timetable:`;
     } else {
       workloadLineAr = `${prefix} يوم متوازن ولطيف يا ${first} — عندك معادين اتنين في جدولك:`;
@@ -1507,7 +1602,7 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
   // 7) البحث عن مادة بعينها في جدول الطالب أو المواعيد المتاحة
   const matchedSubject = detectRequestedSubject(message, catalog.subjects);
   if (matchedSubject) {
-    const allCatalogMerged = buildMergedCatalogCards(catalog, enrolledSlotIds);
+    const allCatalogMerged = getCatalogMerged();
     let subSlots = allCatalogMerged.filter((e) => e.subjectId === matchedSubject.id);
     if (kindFilter) subSlots = subSlots.filter((e) => e.card.kind === kindFilter);
     if (groupFilter) subSlots = subSlots.filter((e) => e.groupId === groupFilter.id);
@@ -1543,20 +1638,12 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     };
   }
 
-  // 8) رد توجيهي لطيف بخفة دم مصرية يرجع أي موضوع خارجي لنطاق الجداول بدون تصنّع
+  // 8) أي موضوع آخر خارج نطاق الجداول يُرجع الرد الملتزم بحدود بابا سلطان
   return {
     language: lang,
-    reply:
-      lang === 'en'
-        ? pickVariant(variantSeed, [
-            `Haha good question ${first}, though my brain is 100% locked onto your timetable, lectures, sections, and conflicts! Want to check your next class or free gaps instead?`,
-            `Wish I had an answer for that, ${first}, but I'm strictly your schedule sidekick! Ask me what you have tomorrow or compare open sections.`,
-          ])
-        : pickVariant(variantSeed, [
-            `ههه والله سؤال جامد يا ${first}، بس أنا دماغي كلها مبرمجة على الجداول والسكاشن والمحاضرات وبس! خلينا في اللي نكسب فيه: تحب تشوف عندك إيه النهاردة ولا أقرب معاد جاي؟`,
-            `أنا أجاوبك في المواعيد والتعارضات وأي دكتور أو معيد في ثانية يا ${first}، إنما بره الكلية والجدول ببقى تايه والله! قولي: نشيك على جدول بكرة ولا أوقات فراغك؟`,
-          ]),
+    reply: buildOffTopicReply('other_off_topic', lang, variantOpts),
     cards: [],
     suggestions: buildSulTeXSuggestions(true, lang),
+    skipAiPolish: true,
   };
 }

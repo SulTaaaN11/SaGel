@@ -5,6 +5,7 @@ import {
   clearSupabaseSessionOnResponse,
   fetchSafeStudentBundle,
   getVerifiedStudentSession,
+  syncRestrictionCookieOnResponse,
 } from '@/lib/student-auth.server';
 import { INACTIVE_STUDENT_MESSAGE, RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
 
@@ -40,6 +41,7 @@ export async function GET() {
     );
     clearStudentSessionCookie(res);
     await clearSupabaseSessionOnResponse(res);
+    await syncRestrictionCookieOnResponse(res, session);
     return res;
   }
 
@@ -51,6 +53,7 @@ export async function GET() {
     );
     clearStudentSessionCookie(res);
     await clearSupabaseSessionOnResponse(res);
+    await syncRestrictionCookieOnResponse(res, { ok: false, revoked: true });
     return res;
   }
 
@@ -58,6 +61,7 @@ export async function GET() {
     { ok: true, authenticated: true, revoked: false, profile: bundle.profile, schedule: bundle.schedule },
     { headers: { 'Cache-Control': 'no-store' } },
   );
+  await syncRestrictionCookieOnResponse(res, session);
   await attachSupabaseUserSession(res, session.studentId);
   return res;
 }

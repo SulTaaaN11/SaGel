@@ -2,12 +2,21 @@ import 'server-only';
 import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
-import type { NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import type { Database, MyScheduleRow, StudentRow } from '@/lib/database.types';
 import { publicEnv } from '@/lib/env';
 import { getStudentSessionSecret } from '@/lib/env.server';
-import { createStudentToken, STUDENT_COOKIE, STUDENT_SESSION_TTL, verifyStudentToken } from '@/lib/student-session';
-import { validateStudentName } from '@/lib/student-validation';
+import {
+  createRestrictionToken,
+  createStudentToken,
+  STUDENT_COOKIE,
+  STUDENT_RESTRICT_COOKIE,
+  STUDENT_RESTRICT_TTL,
+  STUDENT_SESSION_TTL,
+  verifyRestrictionToken,
+  verifyStudentToken,
+} from '@/lib/student-session';
+import { RESTRICTED_STUDENT_MESSAGE, validateStudentName } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
 export { validateStudentName };
@@ -174,6 +183,34 @@ export function clearStudentSessionCookie(res: NextResponse): void {
   });
 }
 
+export async function issueStudentRestrictionCookie(res: NextResponse, studentId: string): Promise<boolean> {
+  const secret = getStudentSessionSecret();
+  if (!secret) return false;
+  const token = await createRestrictionToken(secret, studentId, STUDENT_RESTRICT_TTL);
+  res.cookies.set({
+    name: STUDENT_RESTRICT_COOKIE,
+    value: token,
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: STUDENT_RESTRICT_TTL,
+  });
+  return true;
+}
+
+export function clearStudentRestrictionCookie(res: NextResponse): void {
+  res.cookies.set({
+    name: STUDENT_RESTRICT_COOKIE,
+    value: '',
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+  });
+}
+
 function createResponseBoundSupabase(res: NextResponse) {
   return cookies().then((cookieStore) =>
     createServerClient<Database>(publicEnv.url, publicEnv.anonKey, {
@@ -228,11 +265,60 @@ export async function clearSupabaseSessionOnResponse(res: NextResponse): Promise
   }
 }
 
+export type DeviceRestrictionCheck = {
+  restricted: boolean;
+  hadCookie: boolean;
+  studentId?: string;
+};
+
+/** التحقق من قفل التقييد الموقّع المرتبط بهذا الجهاز/المتصفح ومطابقته حياً مع حالة الطالب في قاعدة البيانات. */
+export async function checkActiveDeviceRestriction(): Promise<DeviceRestrictionCheck> {
+  const secret = getStudentSessionSecret();
+  if (!secret) return { restricted: false, hadCookie: false };
+
+  const cookieStore = await cookies();
+  const raw = cookieStore.get(STUDENT_RESTRICT_COOKIE)?.value;
+  if (!raw) return { restricted: false, hadCookie: false };
+
+  const parsed = await verifyRestrictionToken(raw, secret);
+  if (!parsed) return { restricted: false, hadCookie: true };
+
+  try {
+    const admin = getAdminClient();
+    const stuRes = await admin
+      .from('students')
+      .select('id, access_role')
+      .eq('id', parsed.studentId)
+      .maybeSingle();
+
+    if (stuRes.error) {
+      // في حال تعذّر التحقق العابر نُبقي التقييد مُفعّلاً حفاظاً على القفل الصارم
+      return { restricted: true, hadCookie: true, studentId: parsed.studentId };
+    }
+    if (!stuRes.data || stuRes.data.access_role !== 'restricted') {
+      return { restricted: false, hadCookie: true };
+    }
+    return { restricted: true, hadCookie: true, studentId: parsed.studentId };
+  } catch {
+    return { restricted: true, hadCookie: true, studentId: parsed.studentId };
+  }
+}
+
 export type StudentSessionCheck =
   | { ok: true; studentId: string; sessionVersion: number }
-  | { ok: false; revoked: boolean; blockedReason?: 'restricted' | 'inactive' };
+  | { ok: false; revoked: boolean; blockedReason?: 'restricted' | 'inactive'; blockedStudentId?: string };
 
 export async function getVerifiedStudentSession(): Promise<StudentSessionCheck> {
+  const deviceLock = await checkActiveDeviceRestriction();
+  if (deviceLock.restricted) {
+    return {
+      ok: false,
+      revoked: true,
+      blockedReason: 'restricted',
+      blockedStudentId: deviceLock.studentId,
+    };
+  }
+
   const secret = getStudentSessionSecret();
   if (!secret) return { ok: false, revoked: false };
 
@@ -256,10 +342,10 @@ export async function getVerifiedStudentSession(): Promise<StudentSessionCheck> 
     return { ok: false, revoked: false };
   }
   if (stuRes.data.access_role === 'restricted') {
-    return { ok: false, revoked: true, blockedReason: 'restricted' };
+    return { ok: false, revoked: true, blockedReason: 'restricted', blockedStudentId: parsed.studentId };
   }
   if (stuRes.data.is_active === false) {
-    return { ok: false, revoked: true, blockedReason: 'inactive' };
+    return { ok: false, revoked: true, blockedReason: 'inactive', blockedStudentId: parsed.studentId };
   }
   if (credRes.error || !credRes.data) {
     return { ok: false, revoked: true };
@@ -269,6 +355,36 @@ export async function getVerifiedStudentSession(): Promise<StudentSessionCheck> 
   }
 
   return { ok: true, studentId: parsed.studentId, sessionVersion: credRes.data.session_version };
+}
+
+/** مزامنة كوكي قفل التقييد على الاستجابة: تثبيتها عند التقييد، أو مسحها تلقائياً عند فك التقييد من الأدمن فقط. */
+export async function syncRestrictionCookieOnResponse(
+  res: NextResponse,
+  session: StudentSessionCheck,
+): Promise<void> {
+  if (!session.ok && session.blockedReason === 'restricted' && session.blockedStudentId) {
+    clearStudentSessionCookie(res);
+    await clearSupabaseSessionOnResponse(res);
+    await issueStudentRestrictionCookie(res, session.blockedStudentId);
+    return;
+  }
+  if ((await cookies()).has(STUDENT_RESTRICT_COOKIE)) {
+    clearStudentRestrictionCookie(res);
+  }
+}
+
+/** بناء استجابة 403 موحدة للتقييد الصارم مع قفل المتصفح بـ st_restrict وإبطال الجلسات النشطة. */
+export async function buildRestrictedLockedResponse(studentId?: string): Promise<NextResponse> {
+  const res = NextResponse.json(
+    { ok: false, code: 'ACCOUNT_RESTRICTED', message: RESTRICTED_STUDENT_MESSAGE },
+    { status: 403, headers: { 'Cache-Control': 'no-store' } },
+  );
+  clearStudentSessionCookie(res);
+  await clearSupabaseSessionOnResponse(res);
+  if (studentId) {
+    await issueStudentRestrictionCookie(res, studentId);
+  }
+  return res;
 }
 
 export function sanitizeStudentRow(row: StudentRow): StudentRow {

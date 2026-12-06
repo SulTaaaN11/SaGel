@@ -2,8 +2,13 @@ import { NextResponse } from 'next/server';
 import { isSchemaFeatureMissing, readJsonBody } from '@/lib/admin-api-helpers';
 import { isSameOriginRequest } from '@/lib/admin-guard';
 import { deriveClientKey } from '@/lib/admin-security';
-import { consumeEndpointRateLimit } from '@/lib/student-auth.server';
-import { INACTIVE_STUDENT_MESSAGE, RESTRICTED_STUDENT_MESSAGE, validateStudentCode } from '@/lib/student-validation';
+import {
+  buildRestrictedLockedResponse,
+  checkActiveDeviceRestriction,
+  clearStudentRestrictionCookie,
+  consumeEndpointRateLimit,
+} from '@/lib/student-auth.server';
+import { INACTIVE_STUDENT_MESSAGE, validateStudentCode } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
 /** فحص حالة الكود بمحدّد معدل طلبات وتقليص التفاصيل المكشوفة للمجهولين ضد التخمين أو الاستيلاء. */
@@ -28,6 +33,11 @@ export async function POST(req: Request) {
       },
       { status: 429, headers: { 'Retry-After': String(Math.max(1, rate.retryAfter)), 'Cache-Control': 'no-store' } },
     );
+  }
+
+  const deviceLock = await checkActiveDeviceRestriction();
+  if (deviceLock.restricted) {
+    return buildRestrictedLockedResponse(deviceLock.studentId);
   }
 
   const json = await readJsonBody(req);
@@ -70,18 +80,18 @@ export async function POST(req: Request) {
   const student = stuRes.data;
   const cred = credRes.data;
 
-  const respondOk = (payload: Record<string, unknown>) =>
-    NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
+  const respondOk = (payload: Record<string, unknown>) => {
+    const res = NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
+    if (deviceLock.hadCookie) clearStudentRestrictionCookie(res);
+    return res;
+  };
 
   if (!student) {
     return respondOk({ ok: true, mode: 'setup', requiresProfileFields: true, requiresResetCode: false });
   }
 
   if (student.access_role === 'restricted') {
-    return NextResponse.json(
-      { ok: false, code: 'ACCOUNT_RESTRICTED', message: RESTRICTED_STUDENT_MESSAGE },
-      { status: 403, headers: { 'Cache-Control': 'no-store' } },
-    );
+    return buildRestrictedLockedResponse(student.id);
   }
 
   if (student.is_active === false) {
