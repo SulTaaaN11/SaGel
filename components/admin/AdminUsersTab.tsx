@@ -435,7 +435,8 @@ export default function AdminUsersTab({
               className="input tabular-nums text-sm"
               dir="ltr"
               inputMode="numeric"
-              placeholder="أدخل كود الطالب (9 أرقام إنجليزية)..."
+              autoComplete="off"
+              placeholder=""
               value={quickCodeInput}
               onChange={(e) => {
                 const raw = e.target.value;
@@ -646,7 +647,8 @@ export default function AdminUsersTab({
                             (stripped.length > STUDENT_PASSWORD_LENGTH ? 'كلمة السر يجب أن تكون 8 خانات بالضبط.' : null),
                         );
                       }}
-                      placeholder="Temp1234"
+                      placeholder=""
+                      autoComplete="off"
                       maxLength={12}
                       data-autofocus
                     />

@@ -468,8 +468,8 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                 className="input tabular-nums pe-20"
                 dir="ltr"
                 inputMode="numeric"
-                autoComplete="username"
-                placeholder="202600001"
+                autoComplete="off"
+                placeholder=""
                 value={code}
                 onChange={(e) => handleCodeChange(e.target.value)}
                 maxLength={12}
@@ -528,8 +528,8 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                     className="input tabular-nums pe-12 font-mono tracking-wider"
                     dir="ltr"
                     type={showRecovery ? 'text' : 'password'}
-                    autoComplete="one-time-code"
-                    placeholder="Ab3X@9Km"
+                    autoComplete="off"
+                    placeholder=""
                     value={recoveryCode}
                     onChange={(e) => handlePasswordInput(e.target.value, setRecoveryCode, setRecoveryWarning)}
                     maxLength={12}
@@ -650,9 +650,9 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                     className="input tabular-nums pe-12"
                     dir="ltr"
                     type={showPass ? 'text' : 'password'}
-                    autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
+                    autoComplete="off"
                     aria-describedby={mode === 'setup' ? strengthId : undefined}
-                    placeholder="Abcd1234"
+                    placeholder=""
                     value={password}
                     onChange={(e) => handlePasswordInput(e.target.value, setPassword)}
                     maxLength={12}
@@ -687,8 +687,8 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
                         className="input tabular-nums pe-12"
                         dir="ltr"
                         type={showConfirm ? 'text' : 'password'}
-                        autoComplete="new-password"
-                        placeholder="••••••••"
+                        autoComplete="off"
+                        placeholder=""
                         value={confirmPassword}
                         onChange={(e) => handlePasswordInput(e.target.value, setConfirmPassword)}
                         onBlur={() => setConfirmTouched(true)}

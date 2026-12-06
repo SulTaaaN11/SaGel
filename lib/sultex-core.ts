@@ -172,6 +172,37 @@ export function detectOwnerQuestion(rawMessage: string, lang: 'ar' | 'en'): stri
   );
 }
 
+/** الإجابة على أسئلة التقييد أو الإيقاف أو الحظر وتوجيه الطالب مباشرة للتواصل مع الأدمن سلطان بيه. */
+export function detectRestrictionQuestion(rawMessage: string, lang: 'ar' | 'en'): string | null {
+  const norm = normalizeArabic(rawMessage);
+  const lower = rawMessage.toLowerCase();
+
+  const asksRestrictedAr =
+    /(?:مقيد|التقيد|التقييد|تقيد|تقييد|اتقيدت|اتقيد|موقوف|محظور|متوقف|محجوب|اتوقف|حسابي\s*(?:مقفول|واقف|ممنوع)|سبب\s*(?:المنع|الحظر|الايقاف|التقيد|التقييد)|ايه\s*موضوع\s*(?:التقيد|التقييد|الحظر|الايقاف))/.test(
+      norm,
+    );
+  const asksRestrictedEn =
+    /\b(?:restricted|restriction|suspended|banned|blocked|why\s+(?:am\s+i|is\s+my\s+account)\s+(?:restricted|blocked|suspended|banned)|account\s+(?:restricted|suspended|blocked|locked|disabled))\b/i.test(
+      lower,
+    );
+
+  if (!asksRestrictedAr && !asksRestrictedEn) {
+    return null;
+  }
+
+  if (lang === 'en') {
+    return (
+      'If your account is restricted, suspended, or blocked from registration, ' +
+      'please talk directly to Admin Sultan Bey (سلطان بيه) so he can check your issue, review your account, and help resolve it.'
+    );
+  }
+
+  return (
+    'حسابك حالياً مقيّد أو موقوف عن التسجيل من الإدارة. ' +
+    'كلم الأدمن سلطان بيه مباشرة عشان يشوف مشكلتك ويتابع معاك ويرجعلك الحل بأسرع وقت.'
+  );
+}
+
 export function evaluateMessageSafety(message: string, lang: 'ar' | 'en'): GuardVerdict {
   if (INJECTION_PATTERNS.some((re) => re.test(message))) {
     return {
@@ -899,6 +930,17 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     return {
       language: lang,
       reply: ownerReply,
+      cards: [],
+      suggestions: buildSulTeXSuggestions(true, lang),
+    };
+  }
+
+  // 0.5) سؤال عن حالة التقييد أو الإيقاف أو الحظر وتوجيه المستخدم للتواصل مع الأدمن سلطان بيه
+  const restrictionReply = detectRestrictionQuestion(message, lang);
+  if (restrictionReply) {
+    return {
+      language: lang,
+      reply: restrictionReply,
       cards: [],
       suggestions: buildSulTeXSuggestions(true, lang),
     };

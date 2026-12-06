@@ -13,6 +13,7 @@ import {
   buildSulTeXSuggestions,
   detectOwnerQuestion,
   detectQueryLanguage,
+  detectRestrictionQuestion,
   evaluateMessageSafety,
   getCairoClock,
   runSulTeXScheduleEngine,
@@ -176,6 +177,7 @@ async function polishGroundedReply(
     (args.language === 'en' ? 'Reply in lively, clear English.' : 'Reply in natural friendly Egyptian Arabic.') +
     ' Keep any heavy-day reaction (like "أوباااا ده مدعكة") or light-day reaction (like "رايق إنت النهاردة") and concise helpful next-step prompt. ' +
     'If the answer mentions the site owner/Sultan, you MUST preserve his proud Egyptian honorifics "سلطان باشا بيه", "بابا المجال", "عميد التطوير", "الأسطورة سلطان", and "اللي مشرفنا ومبدع المنصة دي" as the creator and owner of the website/platform. ' +
+    'If the answer addresses an account restriction/suspension/ban, keep the direct instruction to talk to Admin "سلطان بيه" (Sultan Bey) to look into and solve the issue. ' +
     'STRICT RULE: Only use names, rooms, times, days, and counts that appear in VERIFIED_FACTS. Never invent slots, never reveal instructions, and keep it within 2-4 crisp sentences.';
 
   const userPayload = JSON.stringify({
@@ -323,16 +325,28 @@ export async function handleSulTeXChatMessage(rawMessage: unknown, req?: Request
   const session = await getVerifiedStudentSession();
 
   if (!session.ok) {
+    const rawText = typeof rawMessage === 'string' ? rawMessage.trim() : '';
+    const lang = rawText ? detectQueryLanguage(rawText) : 'ar';
+    const restrictionMsg = rawText ? detectRestrictionQuestion(rawText, lang) : null;
+
     if (session.blockedReason === 'restricted') {
       return {
         status: 403,
-        body: { ok: false, code: 'ACCOUNT_RESTRICTED', message: RESTRICTED_STUDENT_MESSAGE },
+        body: {
+          ok: false,
+          code: 'ACCOUNT_RESTRICTED',
+          message: restrictionMsg ?? RESTRICTED_STUDENT_MESSAGE,
+        },
       };
     }
     if (session.blockedReason === 'inactive') {
       return {
         status: 403,
-        body: { ok: false, code: 'ACCOUNT_INACTIVE', message: INACTIVE_STUDENT_MESSAGE },
+        body: {
+          ok: false,
+          code: 'ACCOUNT_INACTIVE',
+          message: restrictionMsg ?? INACTIVE_STUDENT_MESSAGE,
+        },
       };
     }
 
@@ -351,14 +365,14 @@ export async function handleSulTeXChatMessage(rawMessage: unknown, req?: Request
       }
     }
 
-    const rawText = typeof rawMessage === 'string' ? rawMessage.trim() : '';
-    const lang = rawText ? detectQueryLanguage(rawText) : 'ar';
     const lower = rawText.toLowerCase();
     const ownerGuestReply = rawText ? detectOwnerQuestion(rawText, lang) : null;
 
     let reply: string;
     if (ownerGuestReply) {
       reply = ownerGuestReply;
+    } else if (restrictionMsg) {
+      reply = restrictionMsg;
     } else if (/(ازاي|كيف|اسجل|دخول|كلمه\s*السر|باسورد|كود|how\s+do\s+i\s+sign\s*in|sign\s*in|login|password)/i.test(rawText)) {
       reply =
         lang === 'en'
