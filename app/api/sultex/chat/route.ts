@@ -1,12 +1,13 @@
 import { NextResponse } from 'next/server';
 import { readJsonBody } from '@/lib/admin-api-helpers';
 import { isSameOriginRequest } from '@/lib/admin-guard';
-import { syncRestrictionCookieOnResponse } from '@/lib/student-auth.server';
+import { getVerifiedStudentSession, syncRestrictionCookieOnResponse } from '@/lib/student-auth.server';
 import { handleSulTeXChatMessage } from '@/lib/sultex-service.server';
 
 /**
  * نقطة محادثة SulTeX المحمية:
- * - تتحقق من Same-Origin وجلسة الطالب حصراً على الخادم دون قبول أي كود من المتصفح.
+ * - تتحقق من Same-Origin وجلسة الطالب حصراً على الخادم دون قبول أي كود من المتصفح،
+ *   وتمرر سياق الجلسة الموثق (بما يشمل مجموعة وسكشن الطالب عند توفرهما) إلى معالج SulTeX.
  * - تحتسب الـ 7 رسائل يومياً في Supabase بتوقيت القاهرة (Africa/Cairo).
  * - للقراءة والتحليل فقط دون أي تعديل على البيانات الأساسية.
  */
@@ -24,7 +25,10 @@ export async function POST(req: Request) {
   }
 
   try {
-    const outcome = await handleSulTeXChatMessage(body.message, req, body.lastReply);
+    const session = await getVerifiedStudentSession();
+    const outcome = await handleSulTeXChatMessage(body.message, req, body.lastReply, {
+      preverifiedSession: session,
+    });
     const res = NextResponse.json(outcome.body, {
       status: outcome.status,
       headers: { 'Cache-Control': 'no-store' },

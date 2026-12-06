@@ -60,6 +60,14 @@ export type SulTeXContextBar = {
   sectionNumber?: number | null;
 };
 
+export type SulTeXStudentContext = {
+  groupId: number | null;
+  groupName: string | null;
+  sectionId: number | null;
+  sectionNumber: number | null;
+  source: 'profile' | 'schedule' | 'mixed' | 'none';
+};
+
 export type SulTeXStatusPayload = {
   ok: true;
   authenticated: boolean;

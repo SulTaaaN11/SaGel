@@ -18,7 +18,12 @@ import {
   shouldPlanFreeDays,
   type PlannerSlotEntry,
 } from '@/lib/sultex-planner';
-import { SULTEX_MAX_MESSAGE_LENGTH, type SulTeXContextBar, type SulTeXSlotCard } from '@/lib/sultex-types';
+import {
+  SULTEX_MAX_MESSAGE_LENGTH,
+  type SulTeXContextBar,
+  type SulTeXSlotCard,
+  type SulTeXStudentContext,
+} from '@/lib/sultex-types';
 
 export type CairoClock = {
   dateIso: string;
@@ -627,13 +632,31 @@ const STOP_QUERY_TOKENS = new Set([
   'معاد',
   'ميعاد',
   'جدول',
+  'جدولي',
   'الحصه',
   'حصه',
   'حصص',
   'محاضره',
   'محاضرات',
+  'محاضراتي',
   'سكشن',
   'سكاشن',
+  'سكشني',
+  'لسكشني',
+  'سكشنك',
+  'مجموعه',
+  'مجموعتي',
+  'لمجموعتي',
+  'مجموعتك',
+  'مجموعات',
+  'مجاميع',
+  'جروب',
+  'جروبي',
+  'لجروبي',
+  'قارن',
+  'مقارنه',
+  'كام',
+  'كم',
   'اقرب',
   'الجاي',
   'الجايه',
@@ -660,8 +683,6 @@ const STOP_QUERY_TOKENS = new Set([
   'تشرح',
   'بتاع',
   'بتاعه',
-  'مجموعه',
-  'جروب',
   'سنه',
   'اولي',
   'النهارده',
@@ -823,7 +844,12 @@ function detectTargetDay(
   return null;
 }
 
-function detectRequestedGroup(norm: string, groups: readonly GroupRow[]): GroupRow | null {
+function detectRequestedGroup(
+  norm: string,
+  groups: readonly GroupRow[],
+  studentContext?: SulTeXStudentContext,
+  allowOwnGroupKeyword = true,
+): GroupRow | null {
   for (const g of groups) {
     const gNorm = normalizeArabic(g.name);
     if (new RegExp(`(?:مجموعه|جروب|group)\\s*${gNorm}(?:\\s|$)`).test(norm)) {
@@ -835,6 +861,14 @@ function detectRequestedGroup(norm: string, groups: readonly GroupRow[]): GroupR
   if (match) {
     const arName = enGroupMap[match[1]];
     return groups.find((g) => g.name === arName) ?? null;
+  }
+  if (
+    allowOwnGroupKeyword &&
+    studentContext?.groupId !== null &&
+    studentContext?.groupId !== undefined &&
+    /(?:^|\s)(?:مجموعت[يى]|جروب[يى]|my\s+group)(?=\s|$)/.test(norm)
+  ) {
+    return groups.find((g) => g.id === studentContext.groupId) ?? null;
   }
   return null;
 }
@@ -879,15 +913,104 @@ function formatSlotLine(card: SulTeXSlotCard, lang: 'ar' | 'en'): string {
     : `${kindLabel} ${card.subjectName} — ${dayLabel} (فترة ${card.periodBlockLabel} · ${card.timeRange}) · ${card.room} · ${card.staffName} (${roleLabel}) · ${grpText}`;
 }
 
+/**
+ * استخراج مجموعة الطالب وسكشنه الحاليين من بيانات البروفايل مع مسار احتياطي آمن من صفوف الجدول
+ * بشرط عدم وجود التباس ودون أي تخمين إذا لم تكن مسجلة.
+ */
+export function resolveStudentContext(args: {
+  student: StudentRow | null;
+  schedule?: readonly MyScheduleRow[];
+  groups: readonly GroupRow[];
+  sections: readonly SectionRow[];
+}): SulTeXStudentContext {
+  const { student, schedule = [], groups, sections } = args;
+  if (!student) {
+    return { groupId: null, groupName: null, sectionId: null, sectionNumber: null, source: 'none' };
+  }
+
+  let groupId: number | null = null;
+  let groupName: string | null = null;
+  let sectionId: number | null = null;
+  let sectionNumber: number | null = null;
+  let fromProfile = false;
+  let fromSchedule = false;
+
+  if (Number.isInteger(student.group_id) && student.group_id > 0) {
+    const grp = groups.find((g) => g.id === student.group_id);
+    if (grp) {
+      groupId = grp.id;
+      groupName = grp.name;
+      fromProfile = true;
+    }
+  }
+
+  if (Number.isInteger(student.section_id) && student.section_id > 0) {
+    const sec =
+      (groupId !== null
+        ? sections.find((s) => s.id === student.section_id && s.group_id === groupId)
+        : undefined) ?? sections.find((s) => s.id === student.section_id);
+    if (sec) {
+      sectionId = sec.id;
+      sectionNumber = sec.number;
+      fromProfile = true;
+      if (groupId === null) {
+        const grpFromSec = groups.find((g) => g.id === sec.group_id);
+        if (grpFromSec) {
+          groupId = grpFromSec.id;
+          groupName = grpFromSec.name;
+        }
+      }
+    }
+  }
+
+  if (groupName === null && schedule.length > 0) {
+    const distinctGroupNames = Array.from(
+      new Set(schedule.map((r) => r.group_name.trim()).filter((n) => n.length > 0)),
+    );
+    if (distinctGroupNames.length === 1) {
+      const targetNorm = normalizeArabic(distinctGroupNames[0]);
+      const matchedGroup = groups.find((g) => normalizeArabic(g.name) === targetNorm) ?? null;
+      groupId = matchedGroup?.id ?? null;
+      groupName = matchedGroup?.name ?? distinctGroupNames[0];
+      fromSchedule = true;
+    }
+  }
+
+  if (sectionNumber === null && schedule.length > 0) {
+    const distinctSectionNums = Array.from(
+      new Set(
+        schedule
+          .map((r) => r.section_number)
+          .filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n > 0),
+      ),
+    );
+    if (distinctSectionNums.length === 1) {
+      const soleNum = distinctSectionNums[0];
+      const matchedSec =
+        (groupId !== null
+          ? sections.find((s) => s.group_id === groupId && s.number === soleNum)
+          : undefined) ?? sections.find((s) => s.number === soleNum);
+      sectionId = matchedSec?.id ?? null;
+      sectionNumber = soleNum;
+      fromSchedule = true;
+    }
+  }
+
+  const source: SulTeXStudentContext['source'] =
+    fromProfile && fromSchedule ? 'mixed' : fromProfile ? 'profile' : fromSchedule ? 'schedule' : 'none';
+
+  return { groupId, groupName, sectionId, sectionNumber, source };
+}
+
 export function buildSulTeXContextBar(
   clock: CairoClock,
   student: StudentRow | null,
   groups: readonly GroupRow[],
   sections: readonly SectionRow[],
+  schedule: readonly MyScheduleRow[] = [],
 ): SulTeXContextBar {
   const firstName = student?.full_name.trim().split(/\s+/)[0];
-  const groupName = student ? groups.find((g) => g.id === student.group_id)?.name : undefined;
-  const sectionNumber = student ? sections.find((s) => s.id === student.section_id)?.number ?? null : null;
+  const resolved = resolveStudentContext({ student, schedule, groups, sections });
 
   return {
     cairoDate: clock.dateIso,
@@ -896,8 +1019,8 @@ export function buildSulTeXContextBar(
     isHoliday: clock.isHoliday,
     authenticated: Boolean(student),
     studentFirstName: firstName,
-    groupName,
-    sectionNumber,
+    groupName: resolved.groupName ?? undefined,
+    sectionNumber: resolved.sectionNumber,
   };
 }
 
@@ -926,6 +1049,7 @@ export type SulTeXEngineInput = {
   student: StudentRow;
   schedule: readonly MyScheduleRow[];
   catalog: CatalogBundle;
+  studentContext?: SulTeXStudentContext;
   historyKey?: string;
   lastReply?: string;
   randomFn?: () => number;
@@ -939,12 +1063,50 @@ export type SulTeXEngineResult = {
   skipAiPolish?: boolean;
 };
 
+function formatGroupSectionInline(ctx: SulTeXStudentContext, lang: 'ar' | 'en'): string {
+  if (!ctx.groupName && ctx.sectionNumber === null) return '';
+  if (lang === 'en') {
+    const parts: string[] = [];
+    if (ctx.groupName) parts.push(`Group ${ctx.groupName}`);
+    if (ctx.sectionNumber !== null) parts.push(`Sec ${ctx.sectionNumber}`);
+    return parts.join(' · ');
+  }
+  const parts: string[] = [];
+  if (ctx.groupName) parts.push(`مجموعة ${ctx.groupName}`);
+  if (ctx.sectionNumber !== null) parts.push(`سكشن ${ctx.sectionNumber}`);
+  return parts.join(' · ');
+}
+
+function detectMyGroupSectionQuestion(
+  norm: string,
+  hasScheduleOrCompareContent: boolean,
+): { asksGroup: boolean; asksSection: boolean } | null {
+  if (hasScheduleOrCompareContent) return null;
+  const asksGroup =
+    /(?:(?:مجموعت[يى]|جروب[يى]|انا\s*(?:في\s*)?(?:مجموعه|جروب)|my\s+group).*(?:ايه|كام|كم|فين|رقم|مين|what|which)|(?:ايه|كام|كم|فين|اي|what(?:'?s|\s+is)|which)\s*(?:هي\s*)?(?:مجموعت[يى]|جروب[يى]|my\s+group))/.test(
+      norm,
+    );
+  const asksSection =
+    /(?:(?:سكشن[يى]|انا\s*(?:في\s*)?سكشن|رقم\s*السكشن|my\s+section).*(?:ايه|كام|كم|فين|رقم|مين|what|which)|(?:ايه|كام|كم|فين|اي|رقم|what(?:'?s|\s+is)|which)\s*(?:هو\s*)?(?:سكشن[يى]|my\s+section))/.test(
+      norm,
+    );
+  if (!asksGroup && !asksSection) return null;
+  return { asksGroup, asksSection };
+}
+
 export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineResult {
   const { message, clock, student, schedule, catalog, historyKey, lastReply, randomFn } = input;
   const lang = detectQueryLanguage(message);
   const norm = normalizeArabic(message);
+  const studentContext =
+    input.studentContext ??
+    resolveStudentContext({
+      student,
+      schedule,
+      groups: catalog.groups,
+      sections: catalog.sections,
+    });
   const kindFilter = detectRequestedKind(norm);
-  const groupFilter = detectRequestedGroup(norm, catalog.groups);
   const variantOpts: VariantPickOptions = {
     historyKey: historyKey ?? student.id,
     lastReply,
@@ -974,7 +1136,12 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
   let cachedCatalogMerged: MergedSlotInternal[] | null = null;
   const getCatalogMerged = () => {
     if (!cachedCatalogMerged) {
-      cachedCatalogMerged = buildMergedCatalogCards(catalog, enrolledSlotIds, student.group_id, student.section_id);
+      cachedCatalogMerged = buildMergedCatalogCards(
+        catalog,
+        enrolledSlotIds,
+        studentContext.groupId ?? undefined,
+        studentContext.sectionId ?? undefined,
+      );
     }
     return cachedCatalogMerged;
   };
@@ -1006,6 +1173,12 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
   const parsedDays = extractRequestedDays(norm, clock);
   const requestedSubjects = extractRequestedSubjects(norm, catalog.subjects, kindFilter);
   const singleDayBundleReq = detectSingleDayBundleRequest(norm, kindFilter, parsedDays);
+  const groupFilter = detectRequestedGroup(
+    norm,
+    catalog.groups,
+    studentContext,
+    !(singleDayBundleReq?.mentionsMixedGroups),
+  );
   const isPlanningQuery = shouldPlanFreeDays(norm, parsedDays, requestedSubjects, kindFilter);
 
   // 1) السؤال عن ماهية شغل SulTeX أو دوره (نبرة متعصبة متبدلة عشوائياً بدون تكرار متتالي)
@@ -1036,7 +1209,7 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
   });
 
   const hasExplicitScheduleAction =
-    /(?:محاضر|محاضرات|سكشن|سكاشن|تعارض|تعارضات|فراغ|فراغي|فاضي\s*امتي|امتي\s*فاضي|ملخص\s*(?:جدول|موادي|الاسبوع)|مقارن|قارن|معيد|اقرب\s*م|جدولي|مواعيد|معاد|ميعاد|حجز\s*ماده|اسجل|تسجيل|مجموعه|مجاميع|مواد|قاعه|مدرج|كليه|احضر|هحضر|تجميع|فيوم|عليا\s*ايه|ورايا\s*ايه|schedule|timetable|conflict|overlap|compare|next\s*(?:class|lecture|section)|up\s*next|free\s*time|weekly|available\s*sections|attend|bundle|recommend)/.test(
+    /(?:محاضر|محاضرات|سكشن|سكاشن|تعارض|تعارضات|فراغ|فراغي|فاضي\s*امتي|امتي\s*فاضي|ملخص\s*(?:جدول|موادي|الاسبوع)|مقارن|قارن|معيد|اقرب\s*م|جدولي|مواعيد|معاد|ميعاد|حجز\s*ماده|اسجل|تسجيل|مجموع(?:ه|ت|تي|ات)|جروب(?:ي)?|مجاميع|مواد|قاعه|مدرج|كليه|احضر|هحضر|تجميع|فيوم|عليا\s*ايه|ورايا\s*ايه|schedule|timetable|conflict|overlap|compare|next\s*(?:class|lecture|section)|up\s*next|free\s*time|weekly|available\s*sections|attend|bundle|recommend|my\s*(?:group|section))/.test(
       norm,
     ) ||
     strongStaffMatches.length > 0 ||
@@ -1084,18 +1257,71 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     };
   }
 
+  // 1.35) السؤال المباشر عن مجموعة وسكشن الطالب الحاليين في الجلسة/البروفايل/الجدول (بدون تخمين)
+  const hasScheduleOrCompareWords =
+    /(?:مواعيد|معاد|ميعاد|جدول|قارن|مقارن|تعارض|فراغ|فاضي|احضر|محاضر|حجز|ملخص|schedule|timetable|compare|conflict|free\s*time|next|weekly)/.test(
+      norm,
+    ) ||
+    parsedDays.length > 0 ||
+    requestedSubjects.length > 0 ||
+    singleDayBundleReq !== null ||
+    isPlanningQuery ||
+    strongStaffMatches.length > 0;
+  const myGroupSecQ = detectMyGroupSectionQuestion(norm, hasScheduleOrCompareWords);
+  if (myGroupSecQ) {
+    const grp = studentContext.groupName;
+    const sec = studentContext.sectionNumber;
+    let reply: string;
+
+    if (grp && sec !== null) {
+      reply =
+        lang === 'en'
+          ? `You are registered in **Group ${grp}** · **Section ${sec}**.`
+          : `أنت مسجّل حالياً في **مجموعة ${grp}** · **سكشن ${sec}**.`;
+    } else if (grp && sec === null) {
+      reply =
+        lang === 'en'
+          ? myGroupSecQ.asksSection
+            ? `You are in **Group ${grp}**, but no section number is currently recorded in your profile or schedule (so I will not guess it).`
+            : `You are currently in **Group ${grp}** (no specific section number is recorded yet).`
+          : myGroupSecQ.asksSection
+            ? `مجموعتك الحالية هي **${grp}**، لكن مفيش رقم سكشن محدد مسجل في بياناتك أو جدولك حالياً (ومش هخمّنه).`
+            : `أنت حالياً في **مجموعة ${grp}** (ولم يُسجل رقم سكشن محدد في بياناتك بعد).`;
+    } else if (!grp && sec !== null) {
+      reply =
+        lang === 'en'
+          ? `Your recorded section is **Section ${sec}**, while your group is not currently specified in your profile or schedule.`
+          : `رقم سكشنك المسجل هو **${sec}**، لكن المجموعة مش محددة في بياناتك أو جدولك حالياً.`;
+    } else {
+      reply =
+        lang === 'en'
+          ? `Your group and section are not currently recorded in your session profile or timetable, so I will not guess them. Update your profile first and I'll match your group timetable immediately.`
+          : `بيانات مجموعتك وسكشنك مش متسجلة حالياً في جلستك أو جدولك، ومش هخمّنها. حدّدها في بياناتك الأول وهعرّفك مواعيدها فوراً.`;
+    }
+
+    return {
+      language: lang,
+      reply,
+      cards: [],
+      suggestions: buildSulTeXSuggestions(true, lang),
+      skipAiPolish: !grp || sec === null,
+    };
+  }
+
   // 1.4) ترشيح وتجميع عدد محدد من المحاضرات/المواد/السكاشن في يوم واحد من كامل الجداول الأصلية المحفوظة
   if (singleDayBundleReq && strongStaffMatches.length === 0) {
     const bundlePlan = buildSingleDayBundlePlan({
       lang,
       student,
       groups: catalog.groups,
+      sections: catalog.sections,
       subjects: catalog.subjects,
       studentCards: studentCardsRaw,
       catalogEntries: getCatalogMerged(),
       request: singleDayBundleReq,
       groupFilter,
       requestedSubjects,
+      studentContext,
       variantOptions: variantOpts,
     });
     return {
@@ -1167,7 +1393,7 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     };
   }
 
-  // 1.6) مقارنة السكاشن المتاحة بدون تعارض
+  // 1.6) مقارنة السكاشن أو مواعيد المادة بدون تعارض مع استخدام مجموعة وسكشن الطالب بدقة
   if (/(?:قارن|مقارن|افضل\s*سكشن|احسن\s*سكشن|انسب\s*سكشن|كل\s*السكاشن|السكاشن\s*المتاح|compare|best\s*section|available\s*sections)/.test(norm)) {
     const matchedSubForCompare = detectRequestedSubject(message, catalog.subjects);
     if (!matchedSubForCompare) {
@@ -1175,20 +1401,32 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
         language: lang,
         reply:
           lang === 'en'
-            ? `Sure ${first}! Tell me which subject you want me to compare sections for (e.g., "Compare Accounting sections") and I'll filter out conflicts with your timetable.`
-            : `عيني يا ${first}! قولي بس اسم المادة اللي عايز تقارن سكاشنها (مثلاً: «قارن سكاشن المحاسبة» أو «الإدارة») وهرتّبلك الأنسب لجدولك من غير تعارض.`,
+            ? `Sure ${first}! Tell me which subject you want me to compare sections or times for (e.g., "Compare Accounting sections") and I'll filter out conflicts with your timetable.`
+            : `عيني يا ${first}! قولي بس اسم المادة اللي عايز تقارن سكاشنها أو مواعيدها (مثلاً: «قارن سكاشن المحاسبة» أو «الإدارة») وهرتّبلك الأنسب لجدولك من غير تعارض.`,
         cards: [],
         suggestions: buildSulTeXSuggestions(true, lang),
       };
     }
 
-    const allCatalogMerged = getCatalogMerged();
-    let secPool = allCatalogMerged.filter(
-      (e) => e.subjectId === matchedSubForCompare.id && e.card.kind === 'section' && e.card.isOpen !== false,
+    const asksSectionsCompare =
+      kindFilter === 'section' ||
+      /(?:سكشن|سكاشن|sections?)/.test(norm) ||
+      kindFilter === null;
+    const compareAcrossGroups = /(?:باقي\s*المجموعات|كل\s*المجموعات|المجاميع|مجموعات\s*تاني|all\s*groups|other\s*groups|across\s*groups)/.test(
+      norm,
     );
-    if (groupFilter) secPool = secPool.filter((e) => e.groupId === groupFilter.id);
-    else {
-      const sameGroup = secPool.filter((e) => e.groupId === student.group_id);
+
+    const allCatalogMerged = getCatalogMerged();
+    let secPool = allCatalogMerged.filter((e) => {
+      if (e.subjectId !== matchedSubForCompare.id || e.card.isOpen === false) return false;
+      if (kindFilter) return e.card.kind === kindFilter;
+      return asksSectionsCompare ? e.card.kind === 'section' : true;
+    });
+
+    if (groupFilter && !compareAcrossGroups) {
+      secPool = secPool.filter((e) => e.groupId === groupFilter.id);
+    } else if (!compareAcrossGroups && studentContext.groupId !== null) {
+      const sameGroup = secPool.filter((e) => e.groupId === studentContext.groupId);
       if (sameGroup.length > 0) secPool = sameGroup;
     }
 
@@ -1197,8 +1435,8 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
         language: lang,
         reply:
           lang === 'en'
-            ? `No open sections found for ${matchedSubForCompare.name} matching your filter right now.`
-            : `مفيش سكاشن متاحة حالياً لمادة ${matchedSubForCompare.name} بالاختيار ده.`,
+            ? `No open slots found for ${matchedSubForCompare.name} matching your filter right now.`
+            : `مفيش مواعيد مفتوحة حالياً لمادة ${matchedSubForCompare.name} بالاختيار ده.`,
         cards: [],
         suggestions: buildSulTeXSuggestions(true, lang),
       };
@@ -1211,7 +1449,13 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
           mine.card.dayIndex === cand.card.dayIndex &&
           (mine.blockId === cand.blockId || (mine.startMin < cand.endMin && cand.startMin < mine.endMin)),
       );
-      return { cand, clashes };
+      const isOwnGroup = studentContext.groupId !== null && cand.groupId === studentContext.groupId;
+      const isOwnSection =
+        isOwnGroup &&
+        studentContext.sectionId !== null &&
+        cand.card.kind === 'section' &&
+        cand.sectionId === studentContext.sectionId;
+      return { cand, clashes, isOwnGroup, isOwnSection };
     });
 
     withConflictFlag.sort((a, b) => {
@@ -1219,31 +1463,63 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
       if (Boolean(a.cand.card.isEnrolled) !== Boolean(b.cand.card.isEnrolled)) {
         return a.cand.card.isEnrolled ? -1 : 1;
       }
+      if (a.isOwnSection !== b.isOwnSection) return a.isOwnSection ? -1 : 1;
+      if (a.isOwnGroup !== b.isOwnGroup) return a.isOwnGroup ? -1 : 1;
       return a.cand.card.dayIndex - b.cand.card.dayIndex || a.cand.startMin - b.cand.startMin;
     });
 
     const fitCount = withConflictFlag.filter((x) => !x.clashes).length;
-    const comparedCards: SulTeXSlotCard[] = withConflictFlag.slice(0, 6).map(({ cand, clashes }) => ({
+    const ownSecEntry = withConflictFlag.find((x) => x.isOwnSection);
+    const comparedCards: SulTeXSlotCard[] = withConflictFlag.slice(0, 6).map(({ cand, clashes, isOwnGroup, isOwnSection }) => ({
       ...cand.card,
       badge: cand.card.isEnrolled
         ? lang === 'en'
           ? 'Your Enrolled'
           : 'مسكّن عليه'
-        : clashes
-          ? lang === 'en'
-            ? 'Conflicts'
-            : 'يتعارض مع جدولك'
-          : lang === 'en'
-            ? 'Fits Cleanly'
-            : 'مناسب بلا تعارض',
+        : isOwnSection
+          ? clashes
+            ? lang === 'en'
+              ? 'Your Sec · Clash'
+              : `سكشنك (${studentContext.sectionNumber ?? ''}) · متعارض`
+            : lang === 'en'
+              ? `Your Section (${studentContext.sectionNumber ?? ''})`
+              : `سكشنك (${studentContext.sectionNumber ?? ''})`
+          : clashes
+            ? lang === 'en'
+              ? 'Conflicts'
+              : 'يتعارض مع جدولك'
+            : isOwnGroup
+              ? lang === 'en'
+                ? 'Your Group · Fits'
+                : 'مجموعتك · بلا تعارض'
+              : lang === 'en'
+                ? 'Fits Cleanly'
+                : 'مناسب بلا تعارض',
     }));
+
+    const targetLabelAr = kindFilter === 'lecture' ? 'محاضرات' : 'سكاشن';
+    const targetLabelEn = kindFilter === 'lecture' ? 'lecture(s)' : 'section(s)';
+    const ownSecNoteAr = ownSecEntry
+      ? ownSecEntry.clashes
+        ? ` مع العلم إن سكشنك (${studentContext.sectionNumber}) بيتعارض مع جدولك، وأقرب بديل بدون تعارض في مجموعتك:`
+        : ` وسكشنك (${studentContext.sectionNumber}) مناسب بدون تعارض:`
+      : studentContext.groupName && !compareAcrossGroups
+        ? ` (ضمن مجموعة ${studentContext.groupName})`
+        : !studentContext.groupId && !groupFilter
+          ? ' (لعدم تحديد مجموعة في بياناتك شملنا المجموعات المتاحة)'
+          : '';
+    const ownSecNoteEn = ownSecEntry
+      ? ownSecEntry.clashes
+        ? ` Your registered Section ${studentContext.sectionNumber} clashes with your schedule; top conflict-free option:`
+        : ` Your Section ${studentContext.sectionNumber} fits with zero conflicts.`
+      : '';
 
     return {
       language: lang,
       reply:
         lang === 'en'
-          ? `Compared ${withConflictFlag.length} section(s) for ${matchedSubForCompare.name}: ${fitCount} fit your schedule with zero conflicts. Top pick: ${formatSlotLine(comparedCards[0], 'en')}.`
-          : `قارنّالك ${withConflictFlag.length} سكاشن لمادة ${matchedSubForCompare.name} — منهم ${fitCount} مناسبين لجدولك من غير تعارض! أنسبهم: ${formatSlotLine(comparedCards[0], 'ar')}. تحب تسكّن في واحد منهم من تبويب «حجز مادة»؟`,
+          ? `Compared ${withConflictFlag.length} ${targetLabelEn} for ${matchedSubForCompare.name}: ${fitCount} fit your schedule with zero conflicts.${ownSecNoteEn} Top pick: ${formatSlotLine(comparedCards[0], 'en')}.`
+          : `قارنّالك ${withConflictFlag.length} ${targetLabelAr} لمادة ${matchedSubForCompare.name} — منهم ${fitCount} مناسبين لجدولك من غير تعارض${ownSecNoteAr} ${formatSlotLine(comparedCards[0], 'ar')}. تحب تسكّن في واحد منهم من تبويب «حجز مادة»؟`,
       cards: comparedCards,
       suggestions: buildSulTeXSuggestions(true, lang),
     };
@@ -1255,6 +1531,7 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
       lang,
       student,
       groups: catalog.groups,
+      sections: catalog.sections,
       subjects: catalog.subjects,
       studentCards: studentCardsRaw,
       catalogEntries: getCatalogMerged(),
@@ -1262,6 +1539,7 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
       requestedSubjects,
       globalKindFilter: kindFilter,
       groupFilter,
+      studentContext,
       variantOptions: variantOpts,
     });
     return {
@@ -1325,8 +1603,18 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
 
     // إبراز مواعيد مجموعة/سكشن الطالب أو الكل بترتيب الأقرب زمناً
     const decorated = decorateNearest(matchedSlots, clock, lang).sort((a, b) => {
-      const aMine = a.item.groupId === student.group_id && (a.item.card.sectionNumber === null || a.item.card.isEnrolled);
-      const bMine = b.item.groupId === student.group_id && (b.item.card.sectionNumber === null || b.item.card.isEnrolled);
+      const aMine =
+        studentContext.groupId !== null &&
+        a.item.groupId === studentContext.groupId &&
+        (a.item.card.sectionNumber === null ||
+          a.item.card.isEnrolled ||
+          (studentContext.sectionId !== null && a.item.sectionId === studentContext.sectionId));
+      const bMine =
+        studentContext.groupId !== null &&
+        b.item.groupId === studentContext.groupId &&
+        (b.item.card.sectionNumber === null ||
+          b.item.card.isEnrolled ||
+          (studentContext.sectionId !== null && b.item.sectionId === studentContext.sectionId));
       if (a.prox.isLiveNow !== b.prox.isLiveNow) return a.prox.isLiveNow ? -1 : 1;
       if (Math.abs(a.prox.minutesAway - b.prox.minutesAway) > 120) {
         return a.prox.minutesAway - b.prox.minutesAway;
@@ -1341,11 +1629,21 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
 
     const finalCards = decorated.slice(0, 8).map((entry) => {
       const isNearest = entry.card.id === nearestId;
+      const isOwnSec =
+        studentContext.sectionId !== null &&
+        entry.item.card.kind === 'section' &&
+        entry.item.sectionId === studentContext.sectionId;
       const groupBadge =
-        entry.item.groupId === student.group_id && !entry.prox.isLiveNow && !isNearest
-          ? lang === 'en'
-            ? 'Your Group'
-            : 'مجموعتك'
+        !entry.prox.isLiveNow && !isNearest
+          ? isOwnSec
+            ? lang === 'en'
+              ? `Your Sec (${studentContext.sectionNumber ?? ''})`
+              : `سكشنك (${studentContext.sectionNumber ?? ''})`
+            : studentContext.groupId !== null && entry.item.groupId === studentContext.groupId
+              ? lang === 'en'
+                ? 'Your Group'
+                : 'مجموعتك'
+              : entry.card.badge
           : entry.card.badge;
       return {
         ...entry.card,
@@ -1376,6 +1674,121 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
       language: lang,
       reply,
       cards: finalCards,
+      suggestions: buildSulTeXSuggestions(true, lang),
+    };
+  }
+
+  // 2.5) استعراض مواعيد مجموعة أو سكشن الطالب من الكتالوج الفعلي (عند ذكر "مجموعتي" / "سكشني" بدون اسم مادة)
+  const asksOwnGroupCatalog = /(?:^|\s)(?:مجموعت[يى]|جروب[يى]|my\s+group)(?=\s|$)/.test(norm);
+  const asksOwnSectionCatalog = /(?:^|\s)(?:سكشن[يى]|my\s+section)(?=\s|$)/.test(norm);
+  const matchedSubQuick = detectRequestedSubject(message, catalog.subjects);
+  if (
+    (asksOwnGroupCatalog || asksOwnSectionCatalog) &&
+    !matchedSubQuick &&
+    !/(فراغ|فاضي|تعارض|اقرب\s*م)/.test(norm)
+  ) {
+    if (asksOwnSectionCatalog && studentContext.sectionId === null && studentContext.sectionNumber === null && !asksOwnGroupCatalog) {
+      return {
+        language: lang,
+        reply:
+          lang === 'en'
+            ? `${studentContext.groupName ? `Your group is Group ${studentContext.groupName}, but ` : ''}no section number is currently recorded in your profile or schedule, so I will not guess it.`
+            : `${studentContext.groupName ? `مجموعتك الحالية ${studentContext.groupName}، لكن ` : ''}مفيش رقم سكشن محدد مسجل في بياناتك أو جدولك حالياً عشان أعرض مواعيده (ومش هخمّنه).`,
+        cards: [],
+        suggestions: buildSulTeXSuggestions(true, lang),
+        skipAiPolish: true,
+      };
+    }
+
+    const targetGroupId = groupFilter?.id ?? studentContext.groupId;
+    if (targetGroupId === null) {
+      return {
+        language: lang,
+        reply:
+          lang === 'en'
+            ? 'Your group is not currently recorded in your profile or schedule, so I cannot filter a specific group timetable without guessing.'
+            : 'بيانات مجموعتك مش متسجلة حالياً في بياناتك أو جدولك، ومش هخمّنها. حدّد مجموعتك من بياناتك عشان أطلعلك مواعيدها فوراً.',
+        cards: [],
+        suggestions: buildSulTeXSuggestions(true, lang),
+        skipAiPolish: true,
+      };
+    }
+
+    const dayAsked = detectTargetDay(norm, clock);
+    if (dayAsked && dayAsked.dayIndex === null) {
+      return {
+        language: lang,
+        reply:
+          lang === 'en'
+            ? 'Friday is an official weekly holiday with no group lectures or sections scheduled.'
+            : 'يوم الجمعة إجازة أسبوعية رسمية بدون محاضرات أو سكاشن.',
+        cards: [],
+        suggestions: buildSulTeXSuggestions(true, lang),
+      };
+    }
+
+    let pool = getCatalogMerged().filter((e) => e.groupId === targetGroupId && e.isOpen);
+    if (dayAsked && dayAsked.dayIndex !== null) {
+      pool = pool.filter((e) => e.card.dayIndex === dayAsked.dayIndex);
+    }
+    if (kindFilter) {
+      pool = pool.filter((e) => e.card.kind === kindFilter);
+    } else if (asksOwnSectionCatalog && !asksOwnGroupCatalog && studentContext.sectionId !== null) {
+      pool = pool.filter((e) => e.card.kind === 'section' && e.sectionId === studentContext.sectionId);
+    } else if (!asksOwnSectionCatalog && studentContext.sectionId !== null) {
+      // في عرض جدول المجموعة: نبقي المحاضرات + سكاشن سكشن الطالب إذا وُجدت، وإن لم تتطابق نُبقي الكل
+      const filteredToOwnSec = pool.filter(
+        (e) => e.card.kind === 'lecture' || e.sectionId === studentContext.sectionId,
+      );
+      if (filteredToOwnSec.length > 0) pool = filteredToOwnSec;
+    }
+
+    pool.sort((a, b) => a.tier - b.tier || a.card.dayIndex - b.card.dayIndex || a.startMin - b.startMin);
+    const targetGrpName = catalog.groups.find((g) => g.id === targetGroupId)?.name ?? studentContext.groupName ?? '';
+    const ctxTag =
+      studentContext.sectionNumber !== null && targetGroupId === studentContext.groupId
+        ? lang === 'en'
+          ? `Group ${targetGrpName} · Sec ${studentContext.sectionNumber}`
+          : `مجموعة ${targetGrpName} · سكشن ${studentContext.sectionNumber}`
+        : lang === 'en'
+          ? `Group ${targetGrpName}`
+          : `مجموعة ${targetGrpName}`;
+
+    if (pool.length === 0) {
+      return {
+        language: lang,
+        reply:
+          lang === 'en'
+            ? `No open classes found for ${ctxTag}${dayAsked ? ` on ${dayAsked.dayLabelEn}` : ''}.`
+            : `مفيش مواعيد مفتوحة مسجلة حالياً لـ ${ctxTag}${dayAsked ? ` يوم ${dayAsked.dayLabelAr}` : ''}.`,
+        cards: [],
+        suggestions: buildSulTeXSuggestions(true, lang),
+      };
+    }
+
+    const decorated = decorateNearest(pool, clock, lang);
+    const cards = pool.slice(0, 8).map((entry) => ({
+      ...entry.card,
+      badge: entry.card.isEnrolled
+        ? lang === 'en'
+          ? 'Your Enrolled'
+          : 'مسكّن عليه'
+        : studentContext.sectionId !== null && entry.sectionId === studentContext.sectionId
+          ? lang === 'en'
+            ? `Your Sec (${studentContext.sectionNumber ?? ''})`
+            : `سكشنك (${studentContext.sectionNumber ?? ''})`
+          : lang === 'en'
+            ? `Group ${targetGrpName}`
+            : `مجموعة ${targetGrpName}`,
+    }));
+
+    return {
+      language: lang,
+      reply:
+        lang === 'en'
+          ? `Schedule for ${ctxTag}${dayAsked ? ` on ${dayAsked.dayLabelEn}` : ''} (${pool.length} open slot(s)): Nearest/first is ${formatSlotLine(decorated[0].card, 'en')}.`
+          : `مواعيد ${ctxTag}${dayAsked ? ` يوم ${dayAsked.dayLabelAr}` : ''} (${pool.length} موعد مفتوح): أقرب معاد هو ${formatSlotLine(decorated[0].card, 'ar')}.`,
+      cards,
       suggestions: buildSulTeXSuggestions(true, lang),
     };
   }
@@ -1570,13 +1983,16 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
 
   // 6) ملخص الجدول بالكامل
   if (/(ملخص|جدولي|كل\s*موادي|كام\s*ماده|summary|weekly|my\s*schedule|overview)/.test(norm)) {
+    const ctxInline = formatGroupSectionInline(studentContext, lang);
+    const ctxParens = ctxInline ? ` (${ctxInline})` : '';
+
     if (studentCardsRaw.length === 0) {
       return {
         language: lang,
         reply:
           lang === 'en'
-            ? 'Your weekly schedule has no enrolled courses yet. Start by choosing subjects in the "حجز مادة" tab.'
-            : 'ملخص جدولك: لا توجد مواد مسكّنة بعد. يمكنك الحجز من تبويب «حجز مادة».',
+            ? `Your weekly schedule${ctxParens} has no enrolled courses yet. Start by choosing subjects in the "حجز مادة" tab.`
+            : `ملخص جدولك${ctxParens}: لا توجد مواد مسكّنة بعد. يمكنك الحجز من تبويب «حجز مادة».`,
         cards: [],
         suggestions: buildSulTeXSuggestions(true, lang),
       };
@@ -1592,8 +2008,8 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
       language: lang,
       reply:
         lang === 'en'
-          ? `Your weekly schedule has ${lecturesCount} lecture(s) and ${sectionsCount} section(s) across ${studyDays} day(s). Next up: ${formatSlotLine(nearest.card, 'en')}.`
-          : `ملخص جدولك الأسبوعي: ${lecturesCount} محاضرة و${sectionsCount} سكشن موزّعة على ${studyDays} أيام. أقرب معاد جاي: ${formatSlotLine(nearest.card, 'ar')}.`,
+          ? `Your weekly schedule${ctxParens} has ${lecturesCount} lecture(s) and ${sectionsCount} section(s) across ${studyDays} day(s). Next up: ${formatSlotLine(nearest.card, 'en')}.`
+          : `ملخص جدولك الأسبوعي${ctxParens}: ${lecturesCount} محاضرة و${sectionsCount} سكشن موزّعة على ${studyDays} أيام. أقرب معاد جاي: ${formatSlotLine(nearest.card, 'ar')}.`,
       cards: decorated.slice(0, 8).map((d) => d.card),
       suggestions: buildSulTeXSuggestions(true, lang),
     };
@@ -1608,8 +2024,8 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     if (groupFilter) subSlots = subSlots.filter((e) => e.groupId === groupFilter.id);
 
     const mineFirst = decorateNearest(subSlots, clock, lang).sort((a, b) => {
-      const aPrio = a.card.isEnrolled ? 0 : a.item.groupId === student.group_id ? 1 : 2;
-      const bPrio = b.card.isEnrolled ? 0 : b.item.groupId === student.group_id ? 1 : 2;
+      const aPrio = a.card.isEnrolled ? 0 : a.item.tier;
+      const bPrio = b.card.isEnrolled ? 0 : b.item.tier;
       if (aPrio !== bPrio) return aPrio - bPrio;
       return a.prox.minutesAway - b.prox.minutesAway;
     });
@@ -1627,13 +2043,30 @@ export function runSulTeXScheduleEngine(input: SulTeXEngineInput): SulTeXEngineR
     }
 
     const firstMine = mineFirst[0];
+    const hasCtx = studentContext.groupId !== null && !groupFilter;
+    const cardsOut = mineFirst.slice(0, 6).map((x) => {
+      const isOwnSec =
+        studentContext.sectionId !== null &&
+        x.item.card.kind === 'section' &&
+        x.item.sectionId === studentContext.sectionId;
+      if (!x.card.isEnrolled && isOwnSec) {
+        return {
+          ...x.card,
+          badge: lang === 'en' ? `Your Sec (${studentContext.sectionNumber ?? ''})` : `سكشنك (${studentContext.sectionNumber ?? ''})`,
+        };
+      }
+      if (!x.card.isEnrolled && studentContext.groupId !== null && x.item.groupId === studentContext.groupId) {
+        return { ...x.card, badge: lang === 'en' ? 'Your Group' : 'مجموعتك' };
+      }
+      return x.card;
+    });
     return {
       language: lang,
       reply:
         lang === 'en'
-          ? `Slots for ${matchedSubject.name} (${mineFirst.length} total; showing closest/your group first): ${formatSlotLine(firstMine.card, 'en')}.`
-          : `مواعيد مادة ${matchedSubject.name} (أبرز المواعيد بترتيب مجموعتك والأقرب زمناً): ${formatSlotLine(firstMine.card, 'ar')}.`,
-      cards: mineFirst.slice(0, 6).map((x) => x.card),
+          ? `Slots for ${matchedSubject.name} (${mineFirst.length} total; prioritized for ${hasCtx ? formatGroupSectionInline(studentContext, 'en') : 'closest slots'}): ${formatSlotLine(firstMine.card, 'en')}.`
+          : `مواعيد مادة ${matchedSubject.name} (${hasCtx ? `بأولوية ${formatGroupSectionInline(studentContext, 'ar')} والأقرب زمناً` : 'بترتيب الأقرب زمناً'}): ${formatSlotLine(firstMine.card, 'ar')}.`,
+      cards: cardsOut,
       suggestions: buildSulTeXSuggestions(true, lang),
     };
   }

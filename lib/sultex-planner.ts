@@ -1,8 +1,8 @@
 import { DAYS, KIND_LABEL, formatTime } from '@/lib/schedule';
 import { normalizeArabic, scoreTextMatch } from '@/lib/search';
-import type { GroupRow, SlotKind, StudentRow, SubjectRow } from '@/lib/database.types';
+import type { GroupRow, SectionRow, SlotKind, StudentRow, SubjectRow } from '@/lib/database.types';
 import { pickNonRepeatingVariant, type VariantPickOptions } from '@/lib/sultex-persona';
-import type { SulTeXSlotCard } from '@/lib/sultex-types';
+import type { SulTeXSlotCard, SulTeXStudentContext } from '@/lib/sultex-types';
 
 export type PlannerClock = {
   weekdayOrder: number;
@@ -430,6 +430,7 @@ export function buildSmartFreeDaysPlan(args: {
   lang: 'ar' | 'en';
   student: StudentRow;
   groups: readonly GroupRow[];
+  sections?: readonly SectionRow[];
   subjects: readonly SubjectRow[];
   studentCards: readonly PlannerSlotEntry[];
   catalogEntries: readonly PlannerSlotEntry[];
@@ -437,12 +438,14 @@ export function buildSmartFreeDaysPlan(args: {
   requestedSubjects: readonly RequestedSubjectItem[];
   globalKindFilter: SlotKind | null;
   groupFilter: GroupRow | null;
+  studentContext?: SulTeXStudentContext;
   variantOptions?: VariantPickOptions;
 }): SmartPlanResult {
   const {
     lang,
     student,
     groups,
+    sections = [],
     subjects,
     studentCards,
     catalogEntries,
@@ -450,10 +453,21 @@ export function buildSmartFreeDaysPlan(args: {
     requestedSubjects,
     globalKindFilter,
     groupFilter,
+    studentContext,
     variantOptions,
   } = args;
 
-  const myGroupName = groups.find((g) => g.id === student.group_id)?.name ?? '';
+  const effectiveGroupId =
+    studentContext?.groupId ?? (Number.isInteger(student.group_id) && student.group_id > 0 ? student.group_id : null);
+  const myGroupName =
+    studentContext?.groupName ??
+    (effectiveGroupId !== null ? groups.find((g) => g.id === effectiveGroupId)?.name ?? null : null);
+  const effectiveSectionId =
+    studentContext?.sectionId ??
+    (Number.isInteger(student.section_id) && student.section_id > 0 ? student.section_id : null);
+  const mySectionNumber =
+    studentContext?.sectionNumber ??
+    (effectiveSectionId !== null ? sections.find((s) => s.id === effectiveSectionId)?.number ?? null : null);
   const studyDays = days.filter((d): d is ParsedDayMention & { dayIndex: number } => d.dayIndex !== null);
   const includesFriday = days.some((d) => d.dayIndex === null);
   const freeDaySet = new Set(studyDays.map((d) => d.dayIndex));
@@ -493,8 +507,13 @@ export function buildSmartFreeDaysPlan(args: {
     let pool = catalogEntries.filter((e) => e.subjectId === subject.id && e.card.kind === kind);
     if (groupFilter) pool = pool.filter((e) => e.groupId === groupFilter.id);
 
-    const primaryPool = groupFilter ? pool : pool.filter((e) => e.groupId === student.group_id);
-    const otherPool = groupFilter ? [] : pool.filter((e) => e.groupId !== student.group_id);
+    const primaryPool = groupFilter
+      ? pool
+      : effectiveGroupId !== null
+        ? pool.filter((e) => e.groupId === effectiveGroupId)
+        : pool;
+    const otherPool =
+      groupFilter || effectiveGroupId === null ? [] : pool.filter((e) => e.groupId !== effectiveGroupId);
 
     const sortSlots = (list: PlannerSlotEntry[]) =>
       [...list].sort((a, b) => {
@@ -574,20 +593,28 @@ export function buildSmartFreeDaysPlan(args: {
     ...variantOptions,
     historyKey: variantOptions?.historyKey ? `${variantOptions.historyKey}:planner:outro:${lang}` : undefined,
   };
+  const activeGroupLabel = groupFilter?.name ?? myGroupName;
+  const activeGroupTextAr = activeGroupLabel
+    ? `مجموعتك (${activeGroupLabel}${!groupFilter && mySectionNumber ? ` · سكشن ${mySectionNumber}` : ''})`
+    : 'الجداول المتاحة';
+  const activeGroupTextEn = activeGroupLabel
+    ? `Group ${activeGroupLabel}${!groupFilter && mySectionNumber ? ` · Sec ${mySectionNumber}` : ''}`
+    : 'the available schedules';
+
   const intro =
     lang === 'en'
       ? pickNonRepeatingVariant(
           [
-            `Checked the live schedule for your free day(s) (${freeDaysLabel}) — Group ${groupFilter?.name ?? myGroupName}:`,
+            `Checked the live schedule for your free day(s) (${freeDaysLabel}) — ${activeGroupTextEn}:`,
             `Here is the exact timetable match for your free day(s) (${freeDaysLabel}), ${first}:`,
           ],
           introOpts,
         )
       : pickNonRepeatingVariant(
           [
-            `طابقتلك أيام فراغك (${freeDaysLabel}) مع جدولك الفعلي ومجموعتك (${groupFilter?.name ?? myGroupName}) بالثانية يا ${first}:`,
+            `طابقتلك أيام فراغك (${freeDaysLabel}) مع جدولك الفعلي و${activeGroupTextAr} بالثانية يا ${first}:`,
             `بص يا ${first}، راجعت بيانات القاعات والمجموعات والسكاشن الفعلية لأيام فراغك (${freeDaysLabel}) والنتيجة الدقيقة قدامك:`,
-            `تمام يا ${first}، ده الفحص الكامل لمواعيد مجموعتك (${groupFilter?.name ?? myGroupName}) في أيام (${freeDaysLabel}) من قاعدة البيانات:`,
+            `تمام يا ${first}، ده الفحص الكامل لمواعيد ${activeGroupTextAr} في أيام (${freeDaysLabel}) من قاعدة البيانات:`,
           ],
           introOpts,
         );
@@ -645,9 +672,15 @@ export function buildSmartFreeDaysPlan(args: {
             ? lang === 'en'
               ? 'Your Enrolled'
               : 'مسكّن عليه'
-            : lang === 'en'
-              ? 'Fits Free Day'
-              : 'متاح بيوم فراغك',
+            : primaryPick.card.kind === 'section' &&
+                effectiveSectionId !== null &&
+                primaryPick.sectionId === effectiveSectionId
+              ? lang === 'en'
+                ? `Your Section (${mySectionNumber ?? primaryPick.card.sectionNumber ?? ''})`
+                : `سكشنك (${mySectionNumber ?? primaryPick.card.sectionNumber ?? ''})`
+              : lang === 'en'
+                ? 'Fits Free Day'
+                : 'متاح بيوم فراغك',
         !existingConflict && cardsOut.length === 0,
       );
 
@@ -692,8 +725,8 @@ export function buildSmartFreeDaysPlan(args: {
     } else {
       lines.push(
         lang === 'en'
-          ? `• ❌ ${targetTitle}: NOT available in Group ${groupFilter?.name ?? myGroupName} on ${freeDaysLabel}.`
-          : `• ❌ ${targetTitle}: غير متاحة في مجموعتك (${groupFilter?.name ?? myGroupName}) خلال (${freeDaysLabel}).`,
+          ? `• ❌ ${targetTitle}: NOT available in ${activeGroupLabel ? `Group ${activeGroupLabel}` : 'the open schedule'} on ${freeDaysLabel}.`
+          : `• ❌ ${targetTitle}: غير متاحة في ${activeGroupLabel ? `مجموعتك (${activeGroupLabel})` : 'الجداول المفتوحة'} خلال (${freeDaysLabel}).`,
       );
     }
 
@@ -736,8 +769,8 @@ export function buildSmartFreeDaysPlan(args: {
   if (lines.length === 1 || (includesFriday && lines.length === 2)) {
     lines.push(
       lang === 'en'
-        ? `No open classes found for your group (${myGroupName}) on ${freeDaysLabel}. Check «حجز مادة» for full weekly options.`
-        : `مفيش محاضرات أو سكاشن متاحة لمجموعتك (${myGroupName}) في أيام (${freeDaysLabel}). تقدر تراجع باقي الأيام من تبويب «حجز مادة».`,
+        ? `No open classes found${myGroupName ? ` for your group (${myGroupName})` : ''} on ${freeDaysLabel}. Check «حجز مادة» for full weekly options.`
+        : `مفيش محاضرات أو سكاشن متاحة${myGroupName ? ` لمجموعتك (${myGroupName})` : ''} في أيام (${freeDaysLabel}). تقدر تراجع باقي الأيام من تبويب «حجز مادة».`,
     );
   } else {
     const outro =
@@ -1130,27 +1163,41 @@ export function buildSingleDayBundlePlan(params: {
   lang: 'ar' | 'en';
   student: StudentRow;
   groups: readonly GroupRow[];
+  sections?: readonly SectionRow[];
   subjects: readonly SubjectRow[];
   studentCards: readonly PlannerSlotEntry[];
   catalogEntries: readonly PlannerSlotEntry[];
   request: SingleDayBundleRequest;
   groupFilter: GroupRow | null;
   requestedSubjects?: readonly RequestedSubjectItem[];
+  studentContext?: SulTeXStudentContext;
   variantOptions?: VariantPickOptions;
 }): { reply: string; cards: SulTeXSlotCard[] } {
   const {
     lang,
     student,
     groups,
+    sections = [],
     studentCards,
     catalogEntries,
     request,
     groupFilter,
     requestedSubjects = [],
+    studentContext,
     variantOptions,
   } = params;
 
-  const myGroupName = groups.find((g) => g.id === student.group_id)?.name ?? '—';
+  const effectiveGroupId =
+    studentContext?.groupId ?? (Number.isInteger(student.group_id) && student.group_id > 0 ? student.group_id : null);
+  const myGroupName =
+    studentContext?.groupName ??
+    (effectiveGroupId !== null ? groups.find((g) => g.id === effectiveGroupId)?.name ?? null : null);
+  const effectiveSectionId =
+    studentContext?.sectionId ??
+    (Number.isInteger(student.section_id) && student.section_id > 0 ? student.section_id : null);
+  const mySectionNumber =
+    studentContext?.sectionNumber ??
+    (effectiveSectionId !== null ? sections.find((s) => s.id === effectiveSectionId)?.number ?? null : null);
   const kindWordAr =
     request.targetKind === 'lecture'
       ? 'محاضرات'
@@ -1195,7 +1242,7 @@ export function buildSingleDayBundlePlan(params: {
         usablePool,
         dayPool,
         request,
-        student.group_id,
+        effectiveGroupId ?? undefined,
         studentCards,
         enrolledSubjectKinds,
         preferredDaySet,
@@ -1255,9 +1302,19 @@ export function buildSingleDayBundlePlan(params: {
       tags.push(lang === 'en' ? '🆕 Open for booking' : '🆕 متاحة للحجز مباشرة');
     }
 
-    if (student.group_id && entry.groupId !== student.group_id && c.groupName) {
+    if (effectiveGroupId !== null && entry.groupId !== effectiveGroupId && c.groupName) {
       tags.push(
         lang === 'en' ? `Other group (${c.groupName})` : `مجموعة مختلفة (${c.groupName})`,
+      );
+    } else if (
+      c.kind === 'section' &&
+      effectiveSectionId !== null &&
+      entry.sectionId === effectiveSectionId
+    ) {
+      tags.push(
+        lang === 'en'
+          ? `Your Section (${mySectionNumber ?? c.sectionNumber ?? ''})`
+          : `سكشنك المسجل (${mySectionNumber ?? c.sectionNumber ?? ''})`,
       );
     }
 
@@ -1279,7 +1336,11 @@ export function buildSingleDayBundlePlan(params: {
     const distinctGroupNames = Array.from(new Set(picked.map((e) => e.card.groupName).filter(Boolean)));
     const usesMixedGroups =
       distinctGroupNames.length > 1 ||
-      (distinctGroupNames.length === 1 && student.group_id !== undefined && picked.some((e) => e.groupId !== student.group_id));
+      (distinctGroupNames.length === 1 &&
+        effectiveGroupId !== null &&
+        picked.some((e) => e.groupId !== effectiveGroupId));
+    const singleGroupTextAr = myGroupName ? ` (من مجموعتك ${myGroupName} بالكامل)` : '';
+    const singleGroupTextEn = myGroupName ? ` in Group ${myGroupName} only` : '';
 
     if (preferredDaySet && !preferredDaySet.has(bestDay.dayIndex)) {
       const askedDaysStr = request.explicitDayIndexes.map((idx) => DAYS[idx]?.label ?? '').filter(Boolean).join(' / ');
@@ -1294,15 +1355,15 @@ export function buildSingleDayBundlePlan(params: {
         lang === 'en'
           ? pickNonRepeatingVariant(
               [
-                `Checked all days and groups in the saved timetable, ${first} — **${dayName}** gives you ${request.targetCount} conflict-free ${kindWordEn}${usesMixedGroups ? ` (across groups ${distinctGroupNames.join(', ')})` : ` in Group ${myGroupName} only`}:`,
-                `Best single-day match from the original schedule is **${dayName}** with ${request.targetCount} non-overlapping ${kindWordEn}${usesMixedGroups ? ` (across groups ${distinctGroupNames.join(', ')})` : ` (all in Group ${myGroupName})`}:`,
+                `Checked all days and groups in the saved timetable, ${first} — **${dayName}** gives you ${request.targetCount} conflict-free ${kindWordEn}${usesMixedGroups ? ` (across groups ${distinctGroupNames.join(', ')})` : singleGroupTextEn}:`,
+                `Best single-day match from the original schedule is **${dayName}** with ${request.targetCount} non-overlapping ${kindWordEn}${usesMixedGroups ? ` (across groups ${distinctGroupNames.join(', ')})` : singleGroupTextEn ? ` (${singleGroupTextEn.trim()})` : ''}:`,
               ],
               introOpts,
             )
           : pickNonRepeatingVariant(
               [
-                `راجعتلك الجداول الأصلية بكل الأيام والمجموعات يا ${first} — أنسب يوم يجمّعلك **${request.targetCount} ${kindWordAr}** بدون تعارض هو **يوم ${dayName}**${usesMixedGroups ? ` (من مجاميع: ${distinctGroupNames.join('، ')})` : ` (من مجموعتك ${myGroupName} بالكامل)`}:`,
-                `من واقع الجداول المحفوظة عبر كل المجموعات، لقيتلك أحسن تجميعة لـ **${request.targetCount} ${kindWordAr}** في يوم واحد على **يوم ${dayName}**${usesMixedGroups ? ` (من مجاميع: ${distinctGroupNames.join('، ')})` : ` (من مجموعتك ${myGroupName} بالكامل)`} بدون أي تعارض في المواعيد:`,
+                `راجعتلك الجداول الأصلية بكل الأيام والمجموعات يا ${first} — أنسب يوم يجمّعلك **${request.targetCount} ${kindWordAr}** بدون تعارض هو **يوم ${dayName}**${usesMixedGroups ? ` (من مجاميع: ${distinctGroupNames.join('، ')})` : singleGroupTextAr}:`,
+                `من واقع الجداول المحفوظة عبر كل المجموعات، لقيتلك أحسن تجميعة لـ **${request.targetCount} ${kindWordAr}** في يوم واحد على **يوم ${dayName}**${usesMixedGroups ? ` (من مجاميع: ${distinctGroupNames.join('، ')})` : singleGroupTextAr} بدون أي تعارض في المواعيد:`,
               ],
               introOpts,
             );
@@ -1315,9 +1376,9 @@ export function buildSingleDayBundlePlan(params: {
         ? lang === 'en'
           ? 'Enrolled'
           : 'مسكّن عليها'
-        : entry.groupId === student.group_id
+        : effectiveGroupId !== null && entry.groupId === effectiveGroupId
           ? lang === 'en'
-            ? `Group ${entry.card.groupName}`
+            ? `Your Group (${entry.card.groupName})`
             : `مجموعتك (${entry.card.groupName})`
           : lang === 'en'
             ? `Group ${entry.card.groupName}`
@@ -1456,8 +1517,8 @@ export function buildSingleDayBundlePlan(params: {
       const aEnr = enrolledSubjectKinds.has(`${getBundleSubjectKey(a)}|${a.card.kind}`) ? 0 : 1;
       const bEnr = enrolledSubjectKinds.has(`${getBundleSubjectKey(b)}|${b.card.kind}`) ? 0 : 1;
       if (aEnr !== bEnr) return aEnr - bEnr;
-      const aOwn = student.group_id !== undefined && a.groupId === student.group_id ? 0 : 1;
-      const bOwn = student.group_id !== undefined && b.groupId === student.group_id ? 0 : 1;
+      const aOwn = effectiveGroupId !== null && a.groupId === effectiveGroupId ? 0 : 1;
+      const bOwn = effectiveGroupId !== null && b.groupId === effectiveGroupId ? 0 : 1;
       if (aOwn !== bOwn) return aOwn - bOwn;
       const aConf = findEnrolledConflict(a, studentCards) ? 1 : 0;
       const bConf = findEnrolledConflict(b, studentCards) ? 1 : 0;
