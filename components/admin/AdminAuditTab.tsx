@@ -20,6 +20,7 @@ export default function AdminAuditTab({ logs, auditTableReady, support, onRefres
     { label: 'تفعيل/إيقاف السكاشن (sections.is_active)', ready: support?.sectionActivationColumn ?? false },
     { label: 'صلاحيات وحالة الطلاب (students.is_active / access_role)', ready: support?.studentAccessColumns ?? false },
     { label: 'جدول كلمات سر الطلاب (student_credentials - migration-003)', ready: support?.studentCredentialsTable ?? false },
+    { label: 'تحكم وحدود SulTeX للمستخدمين (sultex_user_quotas - migration-006)', ready: support?.sultexUserQuotasTable ?? false },
   ];
 
   return (

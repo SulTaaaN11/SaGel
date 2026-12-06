@@ -7,6 +7,7 @@ import { useToast } from '@/components/ToastProvider';
 import { Field } from '@/components/ui';
 import type { StudentRow } from '@/lib/database.types';
 import type { Catalog } from '@/lib/services';
+import { RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
 
 type Props = {
   catalog: Catalog;
@@ -67,7 +68,7 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
 
       if (res.status === 403 || data.code === 'ACCOUNT_RESTRICTED' || data.code === 'ACCOUNT_INACTIVE') {
         const isRestricted = data.code === 'ACCOUNT_RESTRICTED';
-        const msg = data.message ?? (isRestricted ? 'مقيّد عن التسجيل، تواصل مع الأدمن' : 'الحساب موقوف حالياً.');
+        const msg = data.message ?? (isRestricted ? RESTRICTED_STUDENT_MESSAGE : 'الحساب موقوف حالياً.');
         setError(msg);
         push({ tone: 'error', title: isRestricted ? 'الحساب مقيّد عن التسجيل' : 'الحساب موقوف', text: msg });
         onRevoked(isRestricted ? 'restricted' : 'inactive');

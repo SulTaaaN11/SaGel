@@ -329,6 +329,7 @@ export async function inspectMigrationSupport(): Promise<{
   sectionActivationColumn: boolean;
   studentAccessColumns: boolean;
   studentCredentialsTable: boolean;
+  sultexUserQuotasTable: boolean;
 }> {
   const db = getAdminClient();
 
@@ -348,6 +349,7 @@ export async function inspectMigrationSupport(): Promise<{
     sectionActivationColumn,
     studentAccessColumns,
     studentCredentialsTable,
+    sultexUserQuotasTable,
   ] = await Promise.all([
     check(() => db.from('admin_login_attempts').select('client_key').limit(1)),
     check(() => db.from('admin_audit_logs').select('id').limit(1)),
@@ -355,6 +357,7 @@ export async function inspectMigrationSupport(): Promise<{
     check(() => db.from('sections').select('is_active').limit(1)),
     check(() => db.from('students').select('is_active, access_role').limit(1)),
     check(() => db.from('student_credentials').select('student_id').limit(1)),
+    check(() => db.from('sultex_user_quotas').select('university_code').limit(1)),
   ]);
 
   return {
@@ -364,5 +367,6 @@ export async function inspectMigrationSupport(): Promise<{
     sectionActivationColumn,
     studentAccessColumns,
     studentCredentialsTable,
+    sultexUserQuotasTable,
   };
 }

@@ -1,6 +1,7 @@
-import type { SlotKind, StaffRole } from '@/lib/database.types';
+import type { SlotKind, StaffRole, StudentAccessRole } from '@/lib/database.types';
 
 export const SULTEX_DAILY_LIMIT = 7;
+export const SULTEX_MAX_CUSTOM_LIMIT = 500;
 export const SULTEX_MAX_MESSAGE_LENGTH = 500;
 
 export type SulTeXSlotCard = {
@@ -25,10 +26,27 @@ export type SulTeXSlotCard = {
 
 export type SulTeXQuotaState = {
   used: number;
-  remaining: number;
-  limit: number;
+  remaining: number | null;
+  limit: number | null;
+  noLimit?: boolean;
   cairoDate: string;
   exhausted: boolean;
+};
+
+export type AdminSulTeXUserItem = {
+  studentId: string;
+  fullName: string;
+  universityCode: string;
+  groupId: number;
+  sectionId: number;
+  accessRole: StudentAccessRole;
+  isActive: boolean;
+  cairoDate: string;
+  usedToday: number;
+  dailyLimit: number | null;
+  effectiveLimit: number;
+  noLimit: boolean;
+  remainingToday: number | null;
 };
 
 export type SulTeXContextBar = {

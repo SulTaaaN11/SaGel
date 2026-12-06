@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import AdminLogoutButton from '@/components/AdminLogoutButton';
-import { IconBook, IconCalendar, IconHistory, IconLayers, IconUsers } from '@/components/Icons';
+import { IconBook, IconCalendar, IconHistory, IconLayers, IconSpark, IconUsers } from '@/components/Icons';
 import SmartSearchInput from '@/components/SmartSearchInput';
 import { useToast } from '@/components/ToastProvider';
 import { ErrorState, Skeleton } from '@/components/ui';
@@ -14,17 +14,19 @@ import type { SearchSuggestion } from '@/lib/search';
 import { fetchCatalog, fetchSlots } from '@/lib/services';
 import type { Catalog } from '@/lib/services';
 import { getBrowserClient } from '@/lib/supabase/client';
+import type { AdminSulTeXUserItem } from '@/lib/sultex-types';
 import AdminAuditTab from './AdminAuditTab';
 import AdminCatalogTab from './AdminCatalogTab';
 import AdminGroupsTab from './AdminGroupsTab';
 import AdminSlotsTab from './AdminSlotsTab';
+import AdminSulTeXTab from './AdminSulTeXTab';
 import AdminUsersTab from './AdminUsersTab';
 import PreviewConfirmModal from './PreviewConfirmModal';
 import type { PreviewConfirmState } from './PreviewConfirmModal';
 import { adminFetch } from './api-client';
 import type { AdminAuditItem, AdminStudentItem, MigrationSupportState } from './api-client';
 
-type TabId = 'slots' | 'catalog' | 'groups' | 'users' | 'audit';
+type TabId = 'slots' | 'catalog' | 'groups' | 'users' | 'sultex' | 'audit';
 
 export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => void }) {
   const db = getBrowserClient();
@@ -38,6 +40,10 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [slots, setSlots] = useState<SlotRow[]>([]);
   const [students, setStudents] = useState<AdminStudentItem[]>([]);
+  const [sultexUsers, setSultexUsers] = useState<AdminSulTeXUserItem[]>([]);
+  const [sultexCairoDate, setSultexCairoDate] = useState('');
+  const [sultexDefaultLimit, setSultexDefaultLimit] = useState(7);
+  const [sultexSupport, setSultexSupport] = useState<{ usageTableReady: boolean; quotaTableReady: boolean } | null>(null);
   const [auditLogs, setAuditLogs] = useState<AdminAuditItem[]>([]);
   const [auditReady, setAuditReady] = useState(false);
   const [support, setSupport] = useState<MigrationSupportState | null>(null);
@@ -62,10 +68,11 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [cat, sl, usersRes, auditRes] = await Promise.all([
+      const [cat, sl, usersRes, sultexRes, auditRes] = await Promise.all([
         fetchCatalog(db),
         fetchSlots(db),
         adminFetch<AdminStudentItem[]>('/api/admin/users', {}, onLoggedOut),
+        adminFetch<AdminSulTeXUserItem[]>('/api/admin/sultex', {}, onLoggedOut),
         adminFetch<AdminAuditItem[]>('/api/admin/audit', {}, onLoggedOut),
       ]);
 
@@ -74,6 +81,15 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
 
       if (usersRes.ok) {
         setStudents(Array.isArray(usersRes.data) ? usersRes.data : []);
+      }
+      if (sultexRes.ok) {
+        setSultexUsers(Array.isArray(sultexRes.data) ? sultexRes.data : []);
+        const extra = sultexRes.extra;
+        if (typeof extra?.cairoDate === 'string') setSultexCairoDate(extra.cairoDate);
+        if (typeof extra?.defaultLimit === 'number') setSultexDefaultLimit(extra.defaultLimit);
+        if (extra?.support && typeof extra.support === 'object') {
+          setSultexSupport(extra.support as { usageTableReady: boolean; quotaTableReady: boolean });
+        }
       }
       if (auditRes.ok) {
         setAuditLogs(Array.isArray(auditRes.data) ? auditRes.data : []);
@@ -197,6 +213,7 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
     { id: 'catalog', label: 'المواد والدكاترة', icon: IconBook },
     { id: 'groups', label: 'المجموعات والسكاشن والليمت', icon: IconLayers },
     { id: 'users', label: 'المستخدمون والصلاحيات', icon: IconUsers },
+    { id: 'sultex', label: 'SulTeX', icon: IconSpark },
     { id: 'audit', label: 'سجل التغييرات والأمان', icon: IconHistory },
   ];
 
@@ -414,6 +431,22 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
             catalog={catalog}
             students={students}
             support={support}
+            busy={busy}
+            setBusy={setBusy}
+            onRequestPreview={setPreviewState}
+            onRefresh={loadAll}
+            onUnauthorized={onLoggedOut}
+            notify={notify}
+          />
+        ) : null}
+
+        {tab === 'sultex' ? (
+          <AdminSulTeXTab
+            catalog={catalog}
+            users={sultexUsers}
+            cairoDate={sultexCairoDate}
+            defaultLimit={sultexDefaultLimit}
+            support={sultexSupport}
             busy={busy}
             setBusy={setBusy}
             onRequestPreview={setPreviewState}

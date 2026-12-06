@@ -1,6 +1,6 @@
 export const STUDENT_CODE_LENGTH = 9;
 export const STUDENT_PASSWORD_LENGTH = 8;
-export const RESTRICTED_STUDENT_MESSAGE = 'مقيّد عن التسجيل، تواصل مع الأدمن';
+export const RESTRICTED_STUDENT_MESSAGE = 'مقيّد عن التسجيل، تواصل مع الأدمن سلطان باشا';
 export const INACTIVE_STUDENT_MESSAGE = 'تم إيقاف هذا الحساب مؤقتاً. تواصل مع الإدارة.';
 
 export const STUDENT_CODE_RE = /^[0-9]{9}$/;

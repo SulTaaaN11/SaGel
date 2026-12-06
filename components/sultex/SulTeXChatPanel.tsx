@@ -147,10 +147,11 @@ export default function SulTeXChatPanel({
 
   if (!open) return null;
 
-  const exhausted = Boolean(quota?.exhausted);
-  const remaining = quota ? quota.remaining : SULTEX_DAILY_LIMIT;
-  const limit = quota ? quota.limit : SULTEX_DAILY_LIMIT;
-  const quotaTone = remaining === 0 ? 'empty' : remaining <= 2 ? 'low' : 'ok';
+  const noLimit = Boolean(quota?.noLimit);
+  const exhausted = noLimit ? false : Boolean(quota?.exhausted);
+  const remaining = noLimit ? null : (quota?.remaining ?? SULTEX_DAILY_LIMIT);
+  const limit = noLimit ? null : (quota?.limit ?? SULTEX_DAILY_LIMIT);
+  const quotaTone = noLimit ? 'ok' : remaining === 0 ? 'empty' : (remaining ?? 0) <= 2 ? 'low' : 'ok';
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -256,9 +257,15 @@ export default function SulTeXChatPanel({
             </div>
 
             {authenticated ? (
-              <span className="sultex-quota-pill tabular-nums" data-tone={quotaTone}>
-                المتبقي {remaining}/{limit}
-              </span>
+              noLimit ? (
+                <span className="sultex-quota-pill tabular-nums" data-tone="ok">
+                  بلا حدود · اليوم {quota?.used ?? 0}
+                </span>
+              ) : (
+                <span className="sultex-quota-pill tabular-nums" data-tone={quotaTone}>
+                  المتبقي {remaining}/{limit}
+                </span>
+              )
             ) : (
               <span className="sultex-quota-pill" data-tone="guest">
                 وضع الزائر
@@ -344,12 +351,12 @@ export default function SulTeXChatPanel({
           {authenticated && exhausted ? (
             <div className="sultex-quota-banner" role="status">
               <p className="text-xs font-semibold text-amber-200">
-                اكتمل رصيد اليوم (7/7 رسائل). يتجدد رصيدك غداً بتوقيت القاهرة، وتظل محادثة اليوم متاحة للقراءة.
+                اكتمل رصيد اليوم ({limit}/{limit} رسائل). يتجدد رصيدك غداً بتوقيت القاهرة، وتظل محادثة اليوم متاحة للقراءة.
               </p>
             </div>
           ) : authenticated ? (
             <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-              <span>يتجدد الرصيد غداً منتصف الليل بتوقيت القاهرة</span>
+              <span>{noLimit ? 'وضع بلا حدود مفعّل من الإدارة (No Limit)' : 'يتجدد الرصيد غداً منتصف الليل بتوقيت القاهرة'}</span>
               {input.length > 350 ? (
                 <span className="tabular-nums">
                   {input.length}/{SULTEX_MAX_MESSAGE_LENGTH}

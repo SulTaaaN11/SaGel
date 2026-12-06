@@ -173,3 +173,24 @@ export function IconShare({ className = 'h-4 w-4', width = 16, height = 16, ...p
     </svg>
   );
 }
+
+export function IconSpark({ className = 'h-4 w-4', width = 16, height = 16, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={width} height={height} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" {...props}>
+      <path d="M12 3a9 9 0 0 1 9 9" />
+      <path d="M5 12a7 7 0 0 0 7 7" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
+}
+
+export function IconTrash({ className = 'h-4 w-4', width = 16, height = 16, ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" width={width} height={height} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" {...props}>
+      <path d="M3 6h18" />
+      <path d="M8 6V4h8v2" />
+      <path d="M19 6l-1 14H6L5 6" />
+      <path d="M10 11v5M14 11v5" />
+    </svg>
+  );
+}

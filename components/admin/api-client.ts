@@ -39,6 +39,7 @@ export type MigrationSupportState = {
   sectionActivationColumn: boolean;
   studentAccessColumns: boolean;
   studentCredentialsTable?: boolean;
+  sultexUserQuotasTable?: boolean;
 };
 
 export type AdminDiffRow = {

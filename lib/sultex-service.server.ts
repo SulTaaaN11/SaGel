@@ -67,26 +67,54 @@ async function fetchReadOnlyCatalog(): Promise<CatalogBundle> {
 
 export async function readSulTeXDailyQuota(universityCode: string, cairoDate: string): Promise<SulTeXQuotaState> {
   const db = getAdminClient();
-  const { data, error } = await db
-    .from('sultex_daily_usage')
-    .select('message_count')
-    .eq('university_code', universityCode)
-    .eq('usage_date', cairoDate)
-    .maybeSingle();
+  const [usageRes, overrideRes] = await Promise.all([
+    db
+      .from('sultex_daily_usage')
+      .select('message_count')
+      .eq('university_code', universityCode)
+      .eq('usage_date', cairoDate)
+      .maybeSingle(),
+    db
+      .from('sultex_user_quotas')
+      .select('daily_limit, no_limit')
+      .eq('university_code', universityCode)
+      .maybeSingle(),
+  ]);
 
-  if (error) {
-    if (isSchemaFeatureMissing(error)) {
+  if (usageRes.error) {
+    if (isSchemaFeatureMissing(usageRes.error)) {
       throw new Error('MIGRATION_004_REQUIRED');
     }
     throw new Error('QUOTA_READ_FAILED');
   }
 
-  const used = Math.min(SULTEX_DAILY_LIMIT, Math.max(0, data?.message_count ?? 0));
-  const remaining = Math.max(0, SULTEX_DAILY_LIMIT - used);
+  let customLimit: number | null = null;
+  let noLimit = false;
+  if (!overrideRes.error && overrideRes.data) {
+    noLimit = Boolean(overrideRes.data.no_limit);
+    customLimit = typeof overrideRes.data.daily_limit === 'number' ? overrideRes.data.daily_limit : null;
+  }
+
+  const used = Math.max(0, usageRes.data?.message_count ?? 0);
+  if (noLimit) {
+    return {
+      used,
+      remaining: null,
+      limit: null,
+      noLimit: true,
+      cairoDate,
+      exhausted: false,
+    };
+  }
+
+  const limit = Math.max(1, Math.min(customLimit ?? SULTEX_DAILY_LIMIT, 500));
+  const boundedUsed = Math.min(limit, used);
+  const remaining = Math.max(0, limit - boundedUsed);
   return {
-    used,
+    used: boundedUsed,
     remaining,
-    limit: SULTEX_DAILY_LIMIT,
+    limit,
+    noLimit: false,
     cairoDate,
     exhausted: remaining === 0,
   };
@@ -112,14 +140,32 @@ async function consumeSulTeXDailyQuota(
 
   const raw = (data ?? {}) as Record<string, unknown>;
   const allowed = raw.allowed === true;
-  const used = typeof raw.used === 'number' ? raw.used : SULTEX_DAILY_LIMIT;
-  const remaining = typeof raw.remaining === 'number' ? raw.remaining : Math.max(0, SULTEX_DAILY_LIMIT - used);
+  const noLimit = raw.no_limit === true;
+  const used = typeof raw.used === 'number' ? Math.max(0, raw.used) : SULTEX_DAILY_LIMIT;
+
+  if (noLimit) {
+    return {
+      allowed: true,
+      quota: {
+        used,
+        remaining: null,
+        limit: null,
+        noLimit: true,
+        cairoDate,
+        exhausted: false,
+      },
+    };
+  }
+
+  const limit = typeof raw.limit === 'number' ? Math.max(1, raw.limit) : SULTEX_DAILY_LIMIT;
+  const remaining = typeof raw.remaining === 'number' ? Math.max(0, raw.remaining) : Math.max(0, limit - used);
   return {
     allowed,
     quota: {
       used,
       remaining,
-      limit: SULTEX_DAILY_LIMIT,
+      limit,
+      noLimit: false,
       cairoDate,
       exhausted: remaining === 0,
     },
@@ -409,6 +455,7 @@ export async function handleSulTeXChatMessage(rawMessage: unknown): Promise<SulT
   }
 
   if (!quotaOutcome.allowed) {
+    const activeLimit = quotaOutcome.quota.limit ?? SULTEX_DAILY_LIMIT;
     return {
       status: 429,
       body: {
@@ -417,8 +464,8 @@ export async function handleSulTeXChatMessage(rawMessage: unknown): Promise<SulT
         quota: quotaOutcome.quota,
         message:
           lang === 'en'
-            ? 'You have used all 7 SulTeX messages for today. Your quota automatically renews tomorrow at 12:00 AM Cairo time, and today’s chat stays readable.'
-            : 'استنفدت رصيدك اليومي (7 رسائل من 7) لليوم. يتجدد الرصيد تلقائياً غداً الساعة 12:00 منتصف الليل بتوقيت القاهرة، وتبقى محادثة اليوم متاحة للقراءة.',
+            ? `You have used all ${activeLimit} SulTeX messages for today. Your quota automatically renews tomorrow at 12:00 AM Cairo time, and today’s chat stays readable.`
+            : `استنفدت رصيدك اليومي (${quotaOutcome.quota.used} من ${activeLimit} رسائل) لليوم. يتجدد الرصيد تلقائياً غداً الساعة 12:00 منتصف الليل بتوقيت القاهرة، وتبقى محادثة اليوم متاحة للقراءة.`,
       },
     };
   }

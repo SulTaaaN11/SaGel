@@ -92,6 +92,12 @@ export type SultexDailyUsageRow = {
   message_count: number;
   updated_at: string;
 };
+export type SultexUserQuotaRow = {
+  university_code: string;
+  daily_limit: number | null;
+  no_limit: boolean;
+  updated_at: string;
+};
 
 // ---------- نتائج الدوال (RETURNS TABLE) ----------
 export type SuggestedSlotRow = {
@@ -232,6 +238,15 @@ export type Database = {
           university_code: string;
           usage_date: string;
           message_count?: number;
+          updated_at?: string;
+        }
+      >;
+      sultex_user_quotas: Table<
+        SultexUserQuotaRow,
+        {
+          university_code: string;
+          daily_limit?: number | null;
+          no_limit?: boolean;
           updated_at?: string;
         }
       >;

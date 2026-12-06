@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { IconAlert, IconEye, IconEyeOff, IconLock, IconSearch, IconShield } from '@/components/Icons';
+import { IconAlert, IconEye, IconEyeOff, IconLock, IconSearch, IconShield, IconTrash } from '@/components/Icons';
 import PasswordStrengthMeter from '@/components/scheduler/PasswordStrengthMeter';
 import { EmptyState, Field, Modal } from '@/components/ui';
 import type { StudentAccessRole } from '@/lib/database.types';
@@ -93,6 +93,32 @@ export default function AdminUsersTab({
     setTempPassword('');
     setTempPasswordWarning(null);
     setShowTempPassword(false);
+  }
+
+  function requestDeleteStudent(st: AdminStudentItem) {
+    const gName = groupMap.get(st.group_id) ?? st.group_id;
+    const sNum = sectionMap.get(st.section_id) ?? st.section_id;
+    onRequestPreview({
+      title: 'حذف حساب الطالب نهائياً',
+      subtitle: `${st.full_name} — كود ${st.university_code}`,
+      diffs: [
+        { label: 'حساب الطالب', before: `مجموعة ${gName} · سكشن ${sNum}`, after: 'محذوف نهائياً من النظام' },
+        { label: 'التسجيلات والمواد المرتبطة', before: `${st.enrollments_count} مادة مسجلة`, after: 'تُحذف وتتحرر مقاعدها تلقائياً' },
+      ],
+      warnings: [
+        'هذا الإجراء نهائي ولا يمكن التراجع عنه: سيتم حذف حساب الطالب وكلمة سره وجميع تسجيلاته وحصة SulTeX الخاصة به فقط دون المساس بأي طالب آخر.',
+      ],
+      confirmLabel: 'تأكيد الحذف النهائي',
+      danger: true,
+      onConfirm: async () => {
+        setBusy(true);
+        const res = await adminFetch(`/api/admin/users/${st.id}`, { method: 'DELETE' }, onUnauthorized);
+        setBusy(false);
+        if (!res.ok) return notify('error', 'تعذّر حذف حساب الطالب', res.message);
+        notify('success', 'تم حذف حساب الطالب نهائياً', `${st.full_name} (${st.university_code})`);
+        await onRefresh();
+      },
+    });
   }
 
   async function handleQuickCodeLookup(e: FormEvent) {
@@ -424,6 +450,15 @@ export default function AdminUsersTab({
                       </button>
                       <button type="button" className="btn btn-ghost px-2.5 py-1 text-xs" onClick={() => openEdit(st)}>
                         إدارة
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost px-2.5 py-1 text-xs text-rose-300 hover:border-rose-400/50 hover:text-rose-200"
+                        onClick={() => requestDeleteStudent(st)}
+                        title="حذف الحساب نهائياً"
+                      >
+                        <IconTrash className="h-3.5 w-3.5" />
+                        <span>حذف نهائي</span>
                       </button>
                     </div>
                   </td>
