@@ -302,7 +302,7 @@ export default function AdminSlots({ onLoggedOut }: { onLoggedOut: () => void })
             {data.slots.length === 0 ? (
               <EmptyState
                 title="مفيش مواعيد مضافة"
-                hint="ضيف أول ميعاد أو شغّل seed.sql لبيانات تجريبية."
+                hint="أضف أول ميعاد من الزر التالي لبدء تنظيم الجدول."
                 action={
                   <button type="button" className="btn" onClick={() => setFormTarget('new')}>
                     + إضافة ميعاد
