@@ -1,10 +1,13 @@
 export const STUDENT_CODE_LENGTH = 9;
 export const STUDENT_PASSWORD_LENGTH = 8;
+export const STUDENT_NAME_MIN = 3;
+export const STUDENT_NAME_MAX = 120;
 export const RESTRICTED_STUDENT_MESSAGE = 'مقيّد عن التسجيل، تواصل مع الأدمن سلطان باشا';
 export const INACTIVE_STUDENT_MESSAGE = 'تم إيقاف هذا الحساب مؤقتاً. تواصل مع الإدارة.';
 
 export const STUDENT_CODE_RE = /^[0-9]{9}$/;
 export const STUDENT_PASSWORD_RE = /^[\x21-\x7E]{8}$/;
+export const STUDENT_NAME_RE = /^[A-Za-z\u0621-\u064A\u0671-\u06D3\u06FA-\u06FF\u064B-\u065F\u0670 ]+$/;
 
 const ARABIC_CHARS_RE = /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]/;
 const ARABIC_DIGITS_RE = /[\u0660-\u0669\u06F0-\u06F9]/;
@@ -12,6 +15,39 @@ const WHITESPACE_RE = /\s/;
 const NON_ENGLISH_PRINTABLE_RE = /[^\x21-\x7E]/;
 
 export type ValidationOutcome = { ok: true; value: string } | { ok: false; message: string };
+
+export function detectDisallowedNameReason(raw: string): string | null {
+  if (!raw) return null;
+  if (/[0-9\u0660-\u0669\u06F0-\u06F9]/.test(raw)) {
+    return 'اسم الطالب يقبل حروفاً عربية أو إنجليزية ومسافات فقط دون أرقام.';
+  }
+  const normalized = raw.replace(/\s+/g, ' ');
+  if (normalized.trim() && !STUDENT_NAME_RE.test(normalized.trim())) {
+    return 'اسم الطالب يقبل حروفاً عربية أو إنجليزية ومسافات طبيعية فقط دون رموز خاصة.';
+  }
+  return null;
+}
+
+export function validateStudentName(raw: string): ValidationOutcome {
+  if (typeof raw !== 'string') {
+    return { ok: false, message: 'صيغة اسم الطالب غير صالحة.' };
+  }
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  if (!cleaned) {
+    return { ok: false, message: 'يرجى إدخال اسم الطالب بالكامل.' };
+  }
+  if (cleaned.length < STUDENT_NAME_MIN || cleaned.length > STUDENT_NAME_MAX) {
+    return { ok: false, message: `اسم الطالب يجب أن يكون بين ${STUDENT_NAME_MIN} و${STUDENT_NAME_MAX} حرفاً.` };
+  }
+  const disallowed = detectDisallowedNameReason(cleaned);
+  if (disallowed) {
+    return { ok: false, message: disallowed };
+  }
+  if (!STUDENT_NAME_RE.test(cleaned)) {
+    return { ok: false, message: 'اسم الطالب يقبل حروفاً عربية أو إنجليزية ومسافات طبيعية فقط.' };
+  }
+  return { ok: true, value: cleaned };
+}
 
 export function detectDisallowedCodeReason(raw: string): string | null {
   if (!raw) return null;

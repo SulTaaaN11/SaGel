@@ -51,7 +51,7 @@ export async function GET(req: Request) {
     .from('students')
     .select('id, full_name, university_code, group_id, section_id, created_at, is_active, access_role')
     .order('created_at', { ascending: false })
-    .limit(500);
+    .limit(1000);
   if (filterCode) q = q.eq('university_code', filterCode);
 
   const withAccess = await q;
@@ -63,7 +63,7 @@ export async function GET(req: Request) {
       .from('students')
       .select('id, full_name, university_code, group_id, section_id, created_at')
       .order('created_at', { ascending: false })
-      .limit(500);
+      .limit(1000);
     if (filterCode) qBase = qBase.eq('university_code', filterCode);
 
     const base = await qBase;

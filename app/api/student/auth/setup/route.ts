@@ -5,18 +5,15 @@ import { deriveClientKey, recordAdminAudit } from '@/lib/admin-security';
 import type { Json } from '@/lib/database.types';
 import { getStudentSessionSecret } from '@/lib/env.server';
 import {
-  attachDeviceCookieIfNeeded,
   attachSupabaseUserSession,
   checkCredentialCooldown,
   clearStudentFailures,
-  consumeDeviceRegistrationSlot,
   consumeEndpointRateLimit,
   fetchSafeStudentBundle,
   hashStudentPassword,
   issueStudentSessionCookie,
   recordStudentFailure,
-  resolveDeviceContext,
-  rollbackDeviceRegistrationSlot,
+  validateStudentName,
   verifyStudentPassword,
 } from '@/lib/student-auth.server';
 import {
@@ -27,7 +24,7 @@ import {
 } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
-/** إنشاء حساب جديد بكلمة سر أو استعادة حساب مصفّر بكود الاستعادة المؤقت، مع حد معدل طلبات صارم. */
+/** إنشاء حساب جديد بكلمة سر (بالعربية أو الإنجليزية) أو استعادة حساب مصفّر بكود الاستعادة المؤقت. */
 export async function POST(req: Request) {
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ ok: false, message: 'مصدر الطلب غير مسموح به.' }, { status: 403 });
@@ -40,9 +37,9 @@ export async function POST(req: Request) {
 
   const ipRate = await consumeEndpointRateLimit({
     key: `setup:ip:${deriveClientKey(req)}`,
-    max: 8,
+    max: 30,
     windowSeconds: 15 * 60,
-    lockSeconds: 15 * 60,
+    lockSeconds: 5 * 60,
   });
   if (!ipRate.allowed) {
     return NextResponse.json(
@@ -104,7 +101,6 @@ export async function POST(req: Request) {
 
   const nowIso = new Date().toISOString();
   const passwordHash = await hashStudentPassword(passCheck.value);
-  const deviceCtx = await resolveDeviceContext(req);
   let targetStudentId: string;
   let sessionVersion = 1;
 
@@ -242,15 +238,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, message: 'تعذّر حفظ كلمة السر.' }, { status: 500 });
     }
   } else {
-    const fullName = typeof body?.fullName === 'string' ? body.fullName.trim() : '';
+    const rawName = typeof body?.fullName === 'string' ? body.fullName : '';
+    const nameCheck = validateStudentName(rawName);
+    if (!nameCheck.ok) {
+      return NextResponse.json({ ok: false, code: 'INVALID_NAME', message: nameCheck.message }, { status: 400 });
+    }
+    const fullName = nameCheck.value;
     const groupId = typeof body?.groupId === 'number' ? body.groupId : Number(body?.groupId);
     const sectionId = typeof body?.sectionId === 'number' ? body.sectionId : Number(body?.sectionId);
 
-    if (fullName.length < 3 || fullName.length > 120) {
-      return NextResponse.json({ ok: false, message: 'الاسم بالكامل يجب أن يكون بين 3 و120 حرفاً.' }, { status: 400 });
-    }
     if (!Number.isInteger(groupId) || groupId < 1 || !Number.isInteger(sectionId) || sectionId < 1) {
-      return NextResponse.json({ ok: false, message: 'يرجى اختيار المجموعة والسكشن.' }, { status: 400 });
+      return NextResponse.json({ ok: false, code: 'INVALID_SELECTION', message: 'يرجى اختيار المجموعة والسكشن.' }, { status: 400 });
     }
 
     const secCheck = await admin
@@ -261,19 +259,7 @@ export async function POST(req: Request) {
       .maybeSingle();
 
     if (secCheck.error || !secCheck.data) {
-      return NextResponse.json({ ok: false, message: 'السكشن المختار لا يتبع المجموعة المحددة.' }, { status: 400 });
-    }
-
-    const deviceSlot = await consumeDeviceRegistrationSlot(deviceCtx);
-    if (!deviceSlot.allowed) {
-      return NextResponse.json(
-        {
-          ok: false,
-          code: 'DEVICE_LIMIT_REACHED',
-          message: 'تم الوصول للحد الأقصى للتسجيل من هذا الجهاز أو المتصفح (3 حسابات كحد أقصى). تواصل مع الأدمن لتصفير عداد الجهاز.',
-        },
-        { status: 429, headers: { 'Cache-Control': 'no-store' } },
-      );
+      return NextResponse.json({ ok: false, code: 'INVALID_SECTION', message: 'السكشن المختار لا يتبع المجموعة المحددة.' }, { status: 400 });
     }
 
     const createdAuth = await admin.auth.admin.createUser({
@@ -282,8 +268,7 @@ export async function POST(req: Request) {
       user_metadata: { university_code: codeCheck.value },
     });
     if (createdAuth.error || !createdAuth.data.user) {
-      await rollbackDeviceRegistrationSlot(deviceSlot.consumedKeys);
-      return NextResponse.json({ ok: false, message: 'تعذّر تهيئة حساب المصادقة.' }, { status: 500 });
+      return NextResponse.json({ ok: false, code: 'AUTH_CREATE_FAILED', message: 'تعذّر تهيئة حساب المصادقة.' }, { status: 500 });
     }
 
     targetStudentId = createdAuth.data.user.id;
@@ -296,7 +281,6 @@ export async function POST(req: Request) {
     });
 
     if (insertStu.error) {
-      await rollbackDeviceRegistrationSlot(deviceSlot.consumedKeys);
       await admin.auth.admin.deleteUser(targetStudentId);
       const isDup = insertStu.error.code === '23505';
       return NextResponse.json(
@@ -322,35 +306,34 @@ export async function POST(req: Request) {
     });
 
     if (insertCred.error) {
-      await rollbackDeviceRegistrationSlot(deviceSlot.consumedKeys);
       await admin.from('students').delete().eq('id', targetStudentId);
       await admin.auth.admin.deleteUser(targetStudentId);
-      return NextResponse.json({ ok: false, message: 'تعذّر حفظ بيانات المصادقة.' }, { status: 500 });
+      return NextResponse.json({ ok: false, code: 'CRED_SAVE_FAILED', message: 'تعذّر حفظ بيانات المصادقة.' }, { status: 500 });
     }
 
     await recordAdminAudit({
       req,
-      action: 'DEVICE_ACCOUNT_REGISTERED',
-      entityType: 'device_quota',
-      entityId: deviceCtx.cookieRateKey,
-      summary: `تسجيل حساب جديد من جهاز (${deviceSlot.count}/3): ${fullName} (${codeCheck.value}).`,
-      beforeData: {
-        device_key: deviceCtx.cookieRateKey,
-        hw_key: deviceCtx.hwRateKey,
-        count: Math.max(0, deviceSlot.count - 1),
-      } as Json,
+      action: 'STUDENT_REGISTERED',
+      entityType: 'students',
+      entityId: targetStudentId,
+      summary: `تسجيل حساب طالب جديد: ${fullName} (${codeCheck.value}).`,
       afterData: {
-        device_key: deviceCtx.cookieRateKey,
-        hw_key: deviceCtx.hwRateKey,
-        count: deviceSlot.count,
         university_code: codeCheck.value,
         full_name: fullName,
+        group_id: groupId,
+        section_id: sectionId,
       } as Json,
     });
   }
 
   await clearStudentFailures(codeCheck.value, targetStudentId);
   const bundle = await fetchSafeStudentBundle(targetStudentId);
+  if (!bundle.profile) {
+    return NextResponse.json(
+      { ok: false, code: 'PROFILE_READ_FAILED', message: 'تم الحفظ لكن تعذّر قراءة ملف الطالب. أعد تسجيل الدخول.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    );
+  }
 
   const res = NextResponse.json(
     { ok: true, profile: bundle.profile, schedule: bundle.schedule },
@@ -358,6 +341,5 @@ export async function POST(req: Request) {
   );
   await issueStudentSessionCookie(res, targetStudentId, sessionVersion);
   await attachSupabaseUserSession(res, targetStudentId);
-  await attachDeviceCookieIfNeeded(res, deviceCtx);
   return res;
 }

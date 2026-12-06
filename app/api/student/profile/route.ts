@@ -6,6 +6,7 @@ import {
   clearSupabaseSessionOnResponse,
   getVerifiedStudentSession,
   sanitizeStudentRow,
+  validateStudentName,
 } from '@/lib/student-auth.server';
 import { INACTIVE_STUDENT_MESSAGE, RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
@@ -41,13 +42,13 @@ export async function PATCH(req: Request) {
   if (!json.ok) return json.response;
 
   const body = json.body as Record<string, unknown> | null;
-  const fullName = typeof body?.fullName === 'string' ? body.fullName.trim() : '';
+  const rawName = typeof body?.fullName === 'string' ? body.fullName : '';
+  const nameCheck = validateStudentName(rawName);
+  if (!nameCheck.ok) {
+    return NextResponse.json({ ok: false, message: nameCheck.message }, { status: 400 });
+  }
   const groupId = typeof body?.groupId === 'number' ? body.groupId : Number(body?.groupId);
   const sectionId = typeof body?.sectionId === 'number' ? body.sectionId : Number(body?.sectionId);
-
-  if (fullName.length < 3 || fullName.length > 120) {
-    return NextResponse.json({ ok: false, message: 'الاسم بالكامل يجب أن يكون بين 3 و120 حرفاً.' }, { status: 400 });
-  }
   if (!Number.isInteger(groupId) || groupId < 1 || !Number.isInteger(sectionId) || sectionId < 1) {
     return NextResponse.json({ ok: false, message: 'يرجى اختيار المجموعة والسكشن.' }, { status: 400 });
   }
@@ -67,7 +68,7 @@ export async function PATCH(req: Request) {
 
   const upd = await admin
     .from('students')
-    .update({ full_name: fullName, group_id: groupId, section_id: sectionId })
+    .update({ full_name: nameCheck.value, group_id: groupId, section_id: sectionId })
     .eq('id', session.studentId)
     .select('*')
     .single();

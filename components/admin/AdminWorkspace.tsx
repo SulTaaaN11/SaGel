@@ -24,7 +24,7 @@ import AdminUsersTab from './AdminUsersTab';
 import PreviewConfirmModal from './PreviewConfirmModal';
 import type { PreviewConfirmState } from './PreviewConfirmModal';
 import { adminFetch } from './api-client';
-import type { AdminAuditItem, AdminDeviceItem, AdminStudentItem, MigrationSupportState } from './api-client';
+import type { AdminAuditItem, AdminStudentItem, MigrationSupportState } from './api-client';
 
 type TabId = 'slots' | 'catalog' | 'groups' | 'users' | 'sultex' | 'audit';
 
@@ -40,7 +40,6 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [slots, setSlots] = useState<SlotRow[]>([]);
   const [students, setStudents] = useState<AdminStudentItem[]>([]);
-  const [devices, setDevices] = useState<AdminDeviceItem[]>([]);
   const [sultexUsers, setSultexUsers] = useState<AdminSulTeXUserItem[]>([]);
   const [sultexCairoDate, setSultexCairoDate] = useState('');
   const [sultexDefaultLimit, setSultexDefaultLimit] = useState(7);
@@ -69,11 +68,10 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
   const loadAll = useCallback(async () => {
     setError(null);
     try {
-      const [cat, sl, usersRes, devicesRes, sultexRes, auditRes] = await Promise.all([
+      const [cat, sl, usersRes, sultexRes, auditRes] = await Promise.all([
         fetchCatalog(db),
         fetchSlots(db),
         adminFetch<AdminStudentItem[]>('/api/admin/users', {}, onLoggedOut),
-        adminFetch<AdminDeviceItem[]>('/api/admin/devices', {}, onLoggedOut),
         adminFetch<AdminSulTeXUserItem[]>('/api/admin/sultex', {}, onLoggedOut),
         adminFetch<AdminAuditItem[]>('/api/admin/audit', {}, onLoggedOut),
       ]);
@@ -83,9 +81,8 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
 
       if (usersRes.ok) {
         setStudents(Array.isArray(usersRes.data) ? usersRes.data : []);
-      }
-      if (devicesRes.ok) {
-        setDevices(Array.isArray(devicesRes.data) ? devicesRes.data : []);
+      } else if (usersRes.status !== 401) {
+        notify('error', 'تعذّر تحميل قائمة المستخدمين', usersRes.message);
       }
       if (sultexRes.ok) {
         setSultexUsers(Array.isArray(sultexRes.data) ? sultexRes.data : []);
@@ -95,6 +92,8 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
         if (extra?.support && typeof extra.support === 'object') {
           setSultexSupport(extra.support as { usageTableReady: boolean; quotaTableReady: boolean });
         }
+      } else if (sultexRes.status !== 401) {
+        notify('error', 'تعذّر تحميل بيانات SulTeX', sultexRes.message);
       }
       if (auditRes.ok) {
         setAuditLogs(Array.isArray(auditRes.data) ? auditRes.data : []);
@@ -103,13 +102,15 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
         if (extra?.support && typeof extra.support === 'object') {
           setSupport(extra.support as MigrationSupportState);
         }
+      } else if (auditRes.status !== 401) {
+        notify('error', 'تعذّر تحميل سجل التدقيق', auditRes.message);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'تعذّر تحميل بيانات لوحة التحكم.');
     } finally {
       setLoading(false);
     }
-  }, [db, onLoggedOut]);
+  }, [db, notify, onLoggedOut]);
 
   useEffect(() => {
     void loadAll();
@@ -435,7 +436,6 @@ export default function AdminWorkspace({ onLoggedOut }: { onLoggedOut: () => voi
           <AdminUsersTab
             catalog={catalog}
             students={students}
-            devices={devices}
             support={support}
             busy={busy}
             setBusy={setBusy}

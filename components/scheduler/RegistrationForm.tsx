@@ -7,7 +7,7 @@ import { useToast } from '@/components/ToastProvider';
 import { Field } from '@/components/ui';
 import type { StudentRow } from '@/lib/database.types';
 import type { Catalog } from '@/lib/services';
-import { RESTRICTED_STUDENT_MESSAGE } from '@/lib/student-validation';
+import { detectDisallowedNameReason, RESTRICTED_STUDENT_MESSAGE, validateStudentName } from '@/lib/student-validation';
 
 type Props = {
   catalog: Catalog;
@@ -21,6 +21,7 @@ type Props = {
 export default function RegistrationForm({ catalog, initial, onDone, onRevoked, onCancel }: Props) {
   const { push } = useToast();
   const [fullName, setFullName] = useState(initial.full_name);
+  const [nameWarning, setNameWarning] = useState<string | null>(null);
   const [groupId, setGroupId] = useState<string>(String(initial.group_id));
   const [sectionId, setSectionId] = useState<string>(String(initial.section_id));
   const [busy, setBusy] = useState(false);
@@ -35,11 +36,13 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
     e.preventDefault();
     if (busy) return;
 
-    const trimmedName = fullName.trim();
-    if (trimmedName.length < 3) {
-      setError('يرجى إدخال الاسم بالكامل (3 أحرف على الأقل).');
+    const nameCheck = validateStudentName(fullName);
+    if (!nameCheck.ok) {
+      setError(nameCheck.message);
+      push({ tone: 'error', title: 'تحقق من الاسم', text: nameCheck.message });
       return;
     }
+    const trimmedName = nameCheck.value;
     if (!groupId || !sectionId) {
       setError('يرجى اختيار المجموعة والسكشن.');
       return;
@@ -118,17 +121,30 @@ export default function RegistrationForm({ catalog, initial, onDone, onRevoked, 
             <input className="input tabular-nums opacity-75" dir="ltr" value={initial.university_code} disabled readOnly />
           </Field>
 
-          <Field label="الاسم بالكامل" hint="كما هو مسجل في الكشوف الرسمية.">
-            <input
-              className="input"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              autoComplete="name"
-              placeholder="الاسم الثلاثي أو الرباعي"
-              maxLength={120}
-              required
-            />
-          </Field>
+          <div>
+            <Field label="الاسم بالكامل">
+              <input
+                className="input"
+                dir="auto"
+                value={fullName}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setError(null);
+                  setFullName(next);
+                  setNameWarning(detectDisallowedNameReason(next));
+                }}
+                autoComplete="off"
+                placeholder=""
+                maxLength={120}
+                required
+              />
+            </Field>
+            {nameWarning ? (
+              <p className="mt-1 text-xs font-medium" style={{ color: 'var(--warn)' }} role="status">
+                {nameWarning}
+              </p>
+            ) : null}
+          </div>
 
           <Field label="المجموعة">
             <select

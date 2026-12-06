@@ -6,7 +6,6 @@ import {
   IconAlert,
   IconCheck,
   IconCopy,
-  IconDevice,
   IconEye,
   IconEyeOff,
   IconLock,
@@ -21,21 +20,22 @@ import { matchesMultiFieldQuery } from '@/lib/search';
 import type { Catalog } from '@/lib/services';
 import {
   detectDisallowedCodeReason,
+  detectDisallowedNameReason,
   detectDisallowedPasswordReason,
   RESTRICTED_STUDENT_MESSAGE,
   STUDENT_CODE_LENGTH,
   STUDENT_PASSWORD_LENGTH,
   validateStudentCode,
+  validateStudentName,
   validateStudentPassword,
 } from '@/lib/student-validation';
 import type { PreviewConfirmState } from './PreviewConfirmModal';
 import { ACCESS_ROLE_LABEL, adminFetch, formatArabicTimestamp } from './api-client';
-import type { AdminDeviceItem, AdminDiffRow, AdminStudentItem, MigrationSupportState } from './api-client';
+import type { AdminDiffRow, AdminStudentItem, MigrationSupportState } from './api-client';
 
 type Props = {
   catalog: Catalog;
   students: AdminStudentItem[];
-  devices: AdminDeviceItem[];
   support: MigrationSupportState | null;
   busy: boolean;
   setBusy: (v: boolean) => void;
@@ -48,7 +48,6 @@ type Props = {
 export default function AdminUsersTab({
   catalog,
   students,
-  devices,
   support,
   busy,
   setBusy,
@@ -58,7 +57,7 @@ export default function AdminUsersTab({
   notify,
 }: Props) {
   const [studentQuery, setStudentQuery] = useState('');
-  const [roleFilter, setRoleFilter] = useState<'all' | StudentAccessRole>('all');
+  const [roleFilter, setRoleFilter] = useState<'all' | StudentAccessRole | 'inactive'>('all');
 
   const [editing, setEditing] = useState<AdminStudentItem | null>(null);
   const [fullName, setFullName] = useState('');
@@ -81,7 +80,6 @@ export default function AdminUsersTab({
     expiresAt: string | null;
   } | null>(null);
   const [copiedReset, setCopiedReset] = useState(false);
-  const [deviceFilter, setDeviceFilter] = useState<'all' | 'blocked'>('all');
 
   const groupMap = useMemo(() => new Map(catalog.groups.map((g) => [g.id, g.name])), [catalog.groups]);
   const sectionMap = useMemo(() => new Map(catalog.sections.map((s) => [s.id, s.number])), [catalog.sections]);
@@ -93,16 +91,15 @@ export default function AdminUsersTab({
 
   const filteredStudents = useMemo(() => {
     return students.filter((st) => {
-      if (roleFilter !== 'all' && st.access_role !== roleFilter) return false;
+      if (roleFilter === 'inactive') {
+        if (st.is_active) return false;
+      } else if (roleFilter !== 'all' && st.access_role !== roleFilter) {
+        return false;
+      }
       const gName = groupMap.get(st.group_id) ?? '';
       return matchesMultiFieldQuery(studentQuery, [st.full_name, st.university_code, `مجموعة ${gName}`]);
     });
   }, [students, roleFilter, studentQuery, groupMap]);
-
-  const filteredDevices = useMemo(() => {
-    if (deviceFilter === 'blocked') return devices.filter((d) => d.isBlocked);
-    return devices;
-  }, [devices, deviceFilter]);
 
   async function copyRecoveryCode(text: string) {
     let copied = false;
@@ -132,37 +129,34 @@ export default function AdminUsersTab({
     }
   }
 
-  function requestResetDevice(dev: AdminDeviceItem) {
+  function requestApproveStudent(st: AdminStudentItem) {
     onRequestPreview({
-      title: 'معاينة تصفير عداد تسجيلات الجهاز',
-      subtitle: `جهاز #${dev.shortId} (${dev.usedCount}/${dev.maxAccounts} حسابات مسجلة)`,
+      title: 'معاينة اعتماد وتفعيل حساب الطالب',
+      subtitle: `${st.full_name} (${st.university_code})`,
       diffs: [
         {
-          label: 'عداد الحسابات المسموحة للجهاز',
-          before: `${dev.usedCount} من ${dev.maxAccounts}`,
-          after: `0 من ${dev.maxAccounts} (إعادة إتاحة التسجيل)`,
+          label: 'حالة الحساب',
+          before: st.is_active ? 'نشط' : 'موقوف',
+          after: 'نشط',
         },
         {
-          label: 'بيانات الطلاب والجداول الحالية',
-          before: 'محفوظة بالكامل',
-          after: 'تبقى كما هي دون حذف أو تعطيل أي حساب',
+          label: 'مستوى الصلاحية',
+          before: ACCESS_ROLE_LABEL[st.access_role],
+          after: ACCESS_ROLE_LABEL['student'],
         },
       ],
-      warnings: [
-        'سيتم تصفير عداد الجهاز وتسجيل العملية في admin_audit_logs فقط دون مسح أو تعطيل أي بيانات طلاب أو جداول.',
-      ],
-      confirmLabel: 'تصفير عداد الجهاز',
-      danger: false,
+      warnings: [],
+      confirmLabel: 'اعتماد وتفعيل الحساب',
       onConfirm: async () => {
         setBusy(true);
         const res = await adminFetch(
-          '/api/admin/devices/reset',
-          { method: 'POST', body: JSON.stringify({ rateKey: dev.rateKey, linkedKeys: dev.linkedKeys }) },
+          `/api/admin/users/${st.id}`,
+          { method: 'PATCH', body: JSON.stringify({ is_active: true, access_role: 'student' }) },
           onUnauthorized,
         );
         setBusy(false);
-        if (!res.ok) return notify('error', 'تعذّر تصفير عداد الجهاز', res.message);
-        notify('success', 'تم تصفير عداد الجهاز بنجاح', `جهاز #${dev.shortId}`);
+        if (!res.ok) return notify('error', 'تعذّر اعتماد وتفعيل الحساب', res.message);
+        notify('success', 'تم اعتماد وتفعيل الحساب بنجاح', `${st.full_name} (${st.university_code})`);
         await onRefresh();
       },
     });
@@ -328,10 +322,11 @@ export default function AdminUsersTab({
   function submitEdit(e: FormEvent) {
     e.preventDefault();
     if (!editing) return;
-    const trimmedName = fullName.trim();
+    const nameCheck = validateStudentName(fullName);
+    if (!nameCheck.ok) return notify('warn', nameCheck.message);
+    const trimmedName = nameCheck.value;
     const gId = Number(groupId);
     const sId = Number(sectionId);
-    if (trimmedName.length < 3) return notify('warn', 'اسم الطالب يجب أن لا يقل عن 3 أحرف');
     if (!Number.isInteger(gId) || !Number.isInteger(sId) || sId < 1) return notify('warn', 'اختر المجموعة والسكشن');
 
     const payload: Record<string, unknown> = {};
@@ -479,15 +474,16 @@ export default function AdminUsersTab({
         </div>
 
         <select
-          className="input w-44 text-sm"
+          className="input w-48 text-sm"
           value={roleFilter}
-          onChange={(e) => setRoleFilter(e.target.value as 'all' | StudentAccessRole)}
-          aria-label="تصفية حسب الصلاحية"
+          onChange={(e) => setRoleFilter(e.target.value as 'all' | StudentAccessRole | 'inactive')}
+          aria-label="تصفية حسب الصلاحية والحالة"
         >
-          <option value="all">كل الصلاحيات ({students.length})</option>
+          <option value="all">كل المستخدمين ({students.length})</option>
           <option value="student">طالب عادي</option>
           <option value="delegate">ممثل دفعة</option>
           <option value="restricted">مقيّد عن التسجيل</option>
+          <option value="inactive">حسابات موقوفة</option>
         </select>
       </div>
 
@@ -510,7 +506,12 @@ export default function AdminUsersTab({
             <tbody>
               {filteredStudents.map((st) => (
                 <tr key={st.id}>
-                  <td className="font-semibold text-slate-100">{st.full_name}</td>
+                  <td>
+                    <p className="font-semibold text-slate-100">{st.full_name}</p>
+                    <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                      مسجل: {formatArabicTimestamp(st.created_at)}
+                    </p>
+                  </td>
                   <td className="tabular-nums text-slate-300" dir="ltr">
                     {st.university_code}
                   </td>
@@ -547,6 +548,16 @@ export default function AdminUsersTab({
                   </td>
                   <td>
                     <div className="flex flex-wrap gap-1.5">
+                      {!st.is_active || st.access_role === 'restricted' ? (
+                        <button
+                          type="button"
+                          className="btn btn-accent px-2.5 py-1 text-xs"
+                          onClick={() => requestApproveStudent(st)}
+                          disabled={busy}
+                        >
+                          اعتماد وتفعيل
+                        </button>
+                      ) : null}
                       <button type="button" className="btn btn-ghost px-2.5 py-1 text-xs" onClick={() => openPasswordModal(st)}>
                         كلمة السر
                       </button>
@@ -675,7 +686,21 @@ export default function AdminUsersTab({
         {editing ? (
           <form onSubmit={submitEdit} className="flex flex-col gap-4">
             <Field label="الاسم الكامل">
-              <input className="input" value={fullName} onChange={(e) => setFullName(e.target.value)} maxLength={120} data-autofocus />
+              <input
+                className="input"
+                dir="auto"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                autoComplete="off"
+                placeholder=""
+                maxLength={120}
+                data-autofocus
+              />
+              {detectDisallowedNameReason(fullName) ? (
+                <p className="mt-1 text-xs font-medium" style={{ color: 'var(--warn)' }} role="status">
+                  {detectDisallowedNameReason(fullName)}
+                </p>
+              ) : null}
             </Field>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field label="المجموعة">
@@ -747,91 +772,6 @@ export default function AdminUsersTab({
           </form>
         ) : null}
       </Modal>
-
-      {/* قسم حدود تسجيل الأجهزة وتصفير العداد (حد أقصى 3 حسابات لكل جهاز) */}
-      <section className="rounded-xl border border-slate-700/60 bg-slate-900/50 p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <span className="glass-badge-icon mt-0.5">
-              <IconDevice />
-            </span>
-            <div>
-              <h3 className="text-sm font-bold text-slate-100">حدود تسجيل الأجهزة والمتصفحات (3 حسابات/جهاز)</h3>
-              <p className="text-xs text-slate-400">
-                يُمنع تسجيل أكثر من 3 حسابات جديدة من نفس الجهاز أو المتصفح؛ يمكنك تصفير عداد أي جهاز هنا دون مساس بأي بيانات طلاب أو جداول.
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="seg" role="group" aria-label="تصفية الأجهزة">
-              <button type="button" aria-pressed={deviceFilter === 'all'} onClick={() => setDeviceFilter('all')}>
-                الكل ({devices.length})
-              </button>
-              <button type="button" aria-pressed={deviceFilter === 'blocked'} onClick={() => setDeviceFilter('blocked')}>
-                بلغ الحد ({devices.filter((d) => d.isBlocked).length})
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {filteredDevices.length === 0 ? (
-          <EmptyState
-            title="لا توجد سجلات تسجيل أجهزة حالياً"
-            hint="عند تسجيل طلاب جدد بعد تفعيل قيد الأجهزة، ستظهر بصمات الأجهزة وعدد الحسابات المسجلة من كل جهاز مع زر التصفير الفوري."
-          />
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {filteredDevices.map((dev) => (
-              <div
-                key={dev.rateKey}
-                className="flex flex-col justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5"
-              >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-bold text-slate-100 tabular-nums" dir="ltr">
-                      Device #{dev.shortId}
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
-                      آخر نشاط: {formatArabicTimestamp(dev.updatedAt)}
-                      {dev.lastResetAt ? ` · آخر تصفير: ${formatArabicTimestamp(dev.lastResetAt)}` : ''}
-                    </p>
-                  </div>
-                  <span className="badge tabular-nums" data-status={dev.isBlocked ? 'closed' : 'available'}>
-                    {dev.usedCount} / {dev.maxAccounts} {dev.isBlocked ? '· مكتمل الحد' : '· متاح'}
-                  </span>
-                </div>
-
-                {dev.accounts.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {dev.accounts.map((acc) => (
-                      <span
-                        key={acc.universityCode}
-                        className="rounded-lg border border-slate-800 bg-slate-900/90 px-2 py-0.5 text-[11px] text-slate-300 tabular-nums"
-                      >
-                        {acc.universityCode} — {acc.fullName}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-500">تم رصد المحاولات من بصمة هذا الجهاز/المتصفح.</p>
-                )}
-
-                <div className="flex justify-end">
-                  <button
-                    type="button"
-                    className="btn btn-ghost px-3 py-1.5 text-xs"
-                    onClick={() => requestResetDevice(dev)}
-                    disabled={busy || dev.usedCount === 0}
-                  >
-                    {dev.usedCount === 0 ? 'مُصفّر بالفعل' : 'تصفير عداد الجهاز'}
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
 
       {/* نافذة عرض كود الاستعادة المؤقت لمرة واحدة (صالح 10 ساعات) */}
       <Modal

@@ -4,7 +4,6 @@ import { isSameOriginRequest } from '@/lib/admin-guard';
 import { deriveClientKey } from '@/lib/admin-security';
 import { getStudentSessionSecret } from '@/lib/env.server';
 import {
-  attachDeviceCookieIfNeeded,
   attachSupabaseUserSession,
   checkCredentialCooldown,
   clearStudentFailures,
@@ -12,7 +11,6 @@ import {
   fetchSafeStudentBundle,
   issueStudentSessionCookie,
   recordStudentFailure,
-  resolveDeviceContext,
   verifyStudentPassword,
 } from '@/lib/student-auth.server';
 import {
@@ -53,8 +51,6 @@ export async function POST(req: Request) {
       { status: 429, headers: { 'Retry-After': String(Math.max(1, ipRate.retryAfter)), 'Cache-Control': 'no-store' } },
     );
   }
-
-  const deviceCtx = await resolveDeviceContext(req);
 
   const json = await readJsonBody(req);
   if (!json.ok) return json.response;
@@ -197,6 +193,5 @@ export async function POST(req: Request) {
   );
   await issueStudentSessionCookie(res, student.id, cred.session_version);
   await attachSupabaseUserSession(res, student.id);
-  await attachDeviceCookieIfNeeded(res, deviceCtx);
   return res;
 }

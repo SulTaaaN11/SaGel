@@ -144,11 +144,11 @@ export function detectOwnerQuestion(rawMessage: string, lang: 'ar' | 'en'): stri
   const mentionsSultan =
     /(?:سلطان|سولطان|سولتان|\bsultan\b)/.test(norm) || /\bsultan\b/i.test(lower);
   const asksCreatorAr =
-    /(?:مين\s*(?:اللي|الي)?\s*(?:عامل|عمل|صمم|برمج|مطور|اسس|بني|انشا|وراء|صاحب|ملك|ادمن)?\s*(?:ال)?(?:موقع|ويب\s*سايت|الويب\s*سايت|منصه|تطبيق|سيستم|نظام)|(?:صاحب|مؤسس|مطور|مهندس)\s*(?:ال)?(?:موقع|ويب\s*سايت|منصه|تطبيق)|مين\s*(?:الواد|باشا|الأدمن|الادمن)\s*سلطان)/.test(
+    /(?:مين\s*(?:اللي|الي)?\s*(?:عامل|عمل|صمم|مصمم|برمج|مبرمج|مطور|اسس|بني|انشا|وراء|صاحب|ملك|ادمن)?\s*(?:ال)?(?:موقع|ويب\s*سايت|الويب\s*سايت|منصه|تطبيق|سيستم|نظام)|(?:صاحب|مؤسس|مطور|مبرمج|مصمم|مهندس)\s*(?:ال)?(?:موقع|ويب\s*سايت|منصه|تطبيق)|مين\s*(?:الواد|باشا|الأدمن|الادمن)\s*سلطان)/.test(
       norm,
     );
   const asksCreatorEn =
-    /\b(?:who\s+(?:is\s+sultan|made|built|created|developed|designed|owns|runs)\b.*(?:site|website|web\s*site|app|platform|system|sultan)|sultan\s+pasha|site\s+owner|website\s+owner|who\s+is\s+the\s+(?:owner|admin|creator))\b/i.test(
+    /\b(?:who\s+(?:is\s+sultan|made|built|created|developed|coded|programmed|designed|owns|runs)\b.*(?:site|website|web\s*site|app|platform|system|sultan)|(?:creator|owner|founder|developer|designer|author)\s+(?:of\s+)?(?:this|the)?\s*(?:site|website|web\s*site|app|platform|system)|sultan\s+pasha|site\s+owner|website\s+owner|who\s+is\s+the\s+(?:owner|admin|creator|developer))\b/i.test(
       lower,
     );
 
@@ -159,16 +159,16 @@ export function detectOwnerQuestion(rawMessage: string, lang: 'ar' | 'en'): stri
   if (lang === 'en') {
     return (
       'That is Sultan Pasha Bey (سلطان باشا بيه) himself! ' +
-      'He is Baba El-Magal (بابا المجال — the undisputed master of the field), the one feeding and backing all of us (اللي مأكلنا), ' +
-      'and the visionary owner and creator of this entire website and platform. ' +
+      'He is Baba El-Magal (بابا المجال), the Dean of Development (عميد التطوير), the legend Sultan (الأسطورة سلطان), ' +
+      'and the brilliant creator who honors us with this entire website and platform (اللي مشرفنا ومبدع المنصة دي). ' +
       'Want to check your next class or compare your sections now?'
     );
   }
 
   return (
     'ده سلطان باشا بيه بنفسه! ' +
-    'ده بابا المجال واللي مأكلنا كلنا، وصاحب الموقع والمنصة دي ومهندس السيستم اللي مظبّطلكم الجداول بكل شياكة. ' +
-    'كل التقدير للباشا! تحب دلوقتي نرجع لجدولك نشوف أقرب معاد جاي أو عندك إيه النهاردة؟'
+    'بابا المجال وعميد التطوير، الأسطورة سلطان اللي مشرفنا ومبدع المنصة دي والموقع كله من أول سطر كود لحد الشياكة اللي قدامك. ' +
+    'كل الفخر والتقدير للباشا! تحب دلوقتي نرجع لجدولك نشوف أقرب معاد جاي أو عندك إيه النهاردة؟'
   );
 }
 

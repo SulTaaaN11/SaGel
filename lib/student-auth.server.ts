@@ -1,24 +1,16 @@
 import 'server-only';
-import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import type { NextResponse } from 'next/server';
-import { extractTrustedClientIp } from '@/lib/admin-security';
 import type { Database, MyScheduleRow, StudentRow } from '@/lib/database.types';
 import { publicEnv } from '@/lib/env';
 import { getStudentSessionSecret } from '@/lib/env.server';
-import {
-  createDeviceToken,
-  createStudentToken,
-  DEVICE_COOKIE,
-  DEVICE_COOKIE_TTL,
-  DEVICE_MAX_ACCOUNTS,
-  STUDENT_COOKIE,
-  STUDENT_SESSION_TTL,
-  verifyDeviceToken,
-  verifyStudentToken,
-} from '@/lib/student-session';
+import { createStudentToken, STUDENT_COOKIE, STUDENT_SESSION_TTL, verifyStudentToken } from '@/lib/student-session';
+import { validateStudentName } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
+
+export { validateStudentName };
 
 const SCRYPT_N = 16384;
 const SCRYPT_R = 8;
@@ -124,137 +116,6 @@ export async function consumeEndpointRateLimit(args: {
     attempts: prev.attempts,
     remaining: Math.max(0, args.max - prev.attempts),
   };
-}
-
-const DEVICE_QUOTA_WINDOW_SECONDS = 365 * 24 * 60 * 60;
-
-export type DeviceContext = {
-  deviceId: string;
-  hadValidCookie: boolean;
-  cookieRateKey: string;
-  hwRateKey: string;
-};
-
-function hashDeviceKey(prefix: 'ck' | 'hw', raw: string): string {
-  const pepper = getStudentSessionSecret() ?? process.env.ADMIN_SESSION_SECRET ?? 'sagel-device-pepper';
-  const digest = createHash('sha256').update(`${pepper}|${prefix}|${raw}`).digest('hex').slice(0, 28);
-  return `dev_reg:${prefix}:${digest}`;
-}
-
-export async function resolveDeviceContext(req?: Request): Promise<DeviceContext> {
-  const secret = getStudentSessionSecret();
-  let deviceId: string | null = null;
-  let hadValidCookie = false;
-
-  if (secret) {
-    const rawCookie = (await cookies()).get(DEVICE_COOKIE)?.value;
-    const parsed = await verifyDeviceToken(rawCookie, secret);
-    if (parsed) {
-      deviceId = parsed.deviceId;
-      hadValidCookie = true;
-    }
-  }
-  if (!deviceId) {
-    deviceId = randomUUID();
-  }
-
-  const ip = extractTrustedClientIp(req);
-  const ua = (req?.headers?.get('user-agent') ?? 'unknown').trim().toLowerCase().slice(0, 140);
-
-  return {
-    deviceId,
-    hadValidCookie,
-    cookieRateKey: hashDeviceKey('ck', deviceId),
-    hwRateKey: hashDeviceKey('hw', `${ip}|${ua}`),
-  };
-}
-
-export async function attachDeviceCookieIfNeeded(res: NextResponse, ctx: DeviceContext): Promise<void> {
-  if (ctx.hadValidCookie) return;
-  const secret = getStudentSessionSecret();
-  if (!secret) return;
-  const token = await createDeviceToken(secret, ctx.deviceId, DEVICE_COOKIE_TTL);
-  res.cookies.set({
-    name: DEVICE_COOKIE,
-    value: token,
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-    maxAge: DEVICE_COOKIE_TTL,
-  });
-}
-
-async function decrementDeviceRateKey(rateKey: string): Promise<void> {
-  const mem = memoryEndpointRateLimits.get(rateKey);
-  if (mem && mem.attempts > 0) {
-    mem.attempts -= 1;
-    mem.lockedUntil = null;
-  }
-  try {
-    const db = getAdminClient();
-    const { data } = await db.from('api_rate_limits').select('attempts').eq('rate_key', rateKey).maybeSingle();
-    if (data && typeof data.attempts === 'number' && data.attempts > 0) {
-      await db
-        .from('api_rate_limits')
-        .update({ attempts: data.attempts - 1, locked_until: null, updated_at: new Date().toISOString() })
-        .eq('rate_key', rateKey);
-    }
-  } catch {
-    // تجاهل آمن عند تعذر التراجع في قاعدة البيانات
-  }
-}
-
-export async function consumeDeviceRegistrationSlot(
-  ctx: DeviceContext,
-): Promise<{ allowed: boolean; count: number; consumedKeys: string[] }> {
-  const ck = await consumeEndpointRateLimit({
-    key: ctx.cookieRateKey,
-    max: DEVICE_MAX_ACCOUNTS,
-    windowSeconds: DEVICE_QUOTA_WINDOW_SECONDS,
-    lockSeconds: 0,
-  });
-  if (!ck.allowed) {
-    return { allowed: false, count: ck.attempts, consumedKeys: [] };
-  }
-
-  const hw = await consumeEndpointRateLimit({
-    key: ctx.hwRateKey,
-    max: DEVICE_MAX_ACCOUNTS,
-    windowSeconds: DEVICE_QUOTA_WINDOW_SECONDS,
-    lockSeconds: 0,
-  });
-  if (!hw.allowed) {
-    await decrementDeviceRateKey(ctx.cookieRateKey);
-    return { allowed: false, count: hw.attempts, consumedKeys: [] };
-  }
-
-  return {
-    allowed: true,
-    count: Math.max(ck.attempts, hw.attempts),
-    consumedKeys: [ctx.cookieRateKey, ctx.hwRateKey],
-  };
-}
-
-export async function rollbackDeviceRegistrationSlot(consumedKeys: readonly string[]): Promise<void> {
-  for (const key of consumedKeys) {
-    await decrementDeviceRateKey(key);
-  }
-}
-
-export async function resetDeviceRateCounters(rateKeys: readonly string[]): Promise<void> {
-  const uniqueKeys = Array.from(new Set(rateKeys.filter((k) => typeof k === 'string' && k.startsWith('dev_reg:'))));
-  for (const k of uniqueKeys) {
-    memoryEndpointRateLimits.delete(k);
-  }
-  if (uniqueKeys.length === 0) return;
-
-  const db = getAdminClient();
-  const nowIso = new Date().toISOString();
-  await db
-    .from('api_rate_limits')
-    .update({ attempts: 0, locked_until: null, window_start: nowIso, updated_at: nowIso })
-    .in('rate_key', uniqueKeys);
 }
 
 export async function verifyStudentPassword(password: string, storedHash: string): Promise<boolean> {

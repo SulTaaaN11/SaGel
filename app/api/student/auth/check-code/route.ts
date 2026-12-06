@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { isSchemaFeatureMissing, readJsonBody } from '@/lib/admin-api-helpers';
 import { isSameOriginRequest } from '@/lib/admin-guard';
 import { deriveClientKey } from '@/lib/admin-security';
-import { attachDeviceCookieIfNeeded, consumeEndpointRateLimit, resolveDeviceContext } from '@/lib/student-auth.server';
+import { consumeEndpointRateLimit } from '@/lib/student-auth.server';
 import { INACTIVE_STUDENT_MESSAGE, RESTRICTED_STUDENT_MESSAGE, validateStudentCode } from '@/lib/student-validation';
 import { getAdminClient } from '@/lib/supabase/admin';
 
@@ -69,13 +69,9 @@ export async function POST(req: Request) {
 
   const student = stuRes.data;
   const cred = credRes.data;
-  const deviceCtx = await resolveDeviceContext(req);
 
-  const respondOk = async (payload: Record<string, unknown>) => {
-    const res = NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
-    await attachDeviceCookieIfNeeded(res, deviceCtx);
-    return res;
-  };
+  const respondOk = (payload: Record<string, unknown>) =>
+    NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });
 
   if (!student) {
     return respondOk({ ok: true, mode: 'setup', requiresProfileFields: true, requiresResetCode: false });

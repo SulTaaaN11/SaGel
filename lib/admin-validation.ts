@@ -1,4 +1,5 @@
 import type { SlotKind, StaffRole, StudentAccessRole } from '@/lib/database.types';
+import { validateStudentName } from '@/lib/student-validation';
 
 export const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -256,9 +257,12 @@ export function parseStudentAdminPatch(body: unknown): Parsed<StudentAdminPatchI
   if (!isRecord(body)) return { ok: false, message: 'طلب غير صالح.' };
   const out: StudentAdminPatchInput = {};
   if (body.full_name !== undefined) {
-    const v = text(body.full_name, 3, 120);
-    if (v === null) return { ok: false, message: 'اسم الطالب يجب أن يكون بين 3 و120 حرفاً.' };
-    out.full_name = v;
+    if (typeof body.full_name !== 'string') {
+      return { ok: false, message: 'صيغة اسم الطالب غير صالحة.' };
+    }
+    const nameCheck = validateStudentName(body.full_name);
+    if (!nameCheck.ok) return { ok: false, message: nameCheck.message };
+    out.full_name = nameCheck.value;
   }
   if (body.group_id !== undefined) {
     const v = int(body.group_id, 1, 32767);

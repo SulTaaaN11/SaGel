@@ -9,11 +9,13 @@ import type { MyScheduleRow, StudentRow } from '@/lib/database.types';
 import type { Catalog } from '@/lib/services';
 import {
   detectDisallowedCodeReason,
+  detectDisallowedNameReason,
   detectDisallowedPasswordReason,
   RESTRICTED_STUDENT_MESSAGE,
   STUDENT_CODE_LENGTH,
   STUDENT_PASSWORD_LENGTH,
   validateStudentCode,
+  validateStudentName,
   validateStudentPassword,
 } from '@/lib/student-validation';
 import PasswordStrengthMeter from './PasswordStrengthMeter';
@@ -46,6 +48,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
   const [resetByAdmin, setResetByAdmin] = useState(false);
 
   const [fullName, setFullName] = useState('');
+  const [nameWarning, setNameWarning] = useState<string | null>(null);
   const [groupId, setGroupId] = useState('');
   const [sectionId, setSectionId] = useState('');
 
@@ -237,6 +240,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
     const codeCheck = validateStudentCode(code);
     if (!codeCheck.ok) {
       setError(codeCheck.message);
+      push({ tone: 'error', title: 'تحقق من الكود الجامعي', text: codeCheck.message });
       return;
     }
 
@@ -248,34 +252,45 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
 
     if (!passCheck.ok) {
       setError(passCheck.message);
+      push({ tone: 'error', title: 'تحقق من كلمة السر', text: passCheck.message });
       return;
     }
 
     if (mode === 'setup') {
       if (cooldownSeconds > 0) {
-        setError(`يرجى الانتظار (${formatCooldown(cooldownSeconds)}) قبل المحاولة مجدداً.`);
+        const msg = `يرجى الانتظار (${formatCooldown(cooldownSeconds)}) قبل المحاولة مجدداً.`;
+        setError(msg);
+        push({ tone: 'warn', title: 'تهدئة مؤقتة', text: msg });
         return;
       }
       if (requiresResetCode) {
         const recCheck = validateStudentPassword(recoveryCode);
         if (!recCheck.ok) {
-          setError('يرجى إدخال كود الاستعادة المؤقت المكون من 8 خانات إنجليزية الصادر من الأدمن.');
+          const msg = 'يرجى إدخال كود الاستعادة المؤقت المكون من 8 خانات إنجليزية الصادر من الأدمن.';
+          setError(msg);
+          push({ tone: 'error', title: 'كود الاستعادة مطلوب', text: msg });
           return;
         }
       }
       if (requiresProfileFields) {
-        if (fullName.trim().length < 3) {
-          setError('يرجى إدخال الاسم بالكامل (3 أحرف على الأقل).');
+        const nameCheck = validateStudentName(fullName);
+        if (!nameCheck.ok) {
+          setError(nameCheck.message);
+          push({ tone: 'error', title: 'بيانات غير مكتملة', text: nameCheck.message });
           return;
         }
         if (!groupId || !sectionId) {
-          setError('يرجى اختيار المجموعة والسكشن.');
+          const msg = 'يرجى اختيار المجموعة والسكشن.';
+          setError(msg);
+          push({ tone: 'error', title: 'بيانات غير مكتملة', text: msg });
           return;
         }
       }
       if (confirmPassword !== password) {
         setConfirmTouched(true);
-        setError('كلمتا السر غير متطابقتين.');
+        const msg = 'كلمتا السر غير متطابقتين.';
+        setError(msg);
+        push({ tone: 'error', title: 'تحقق من كلمة السر', text: msg });
         return;
       }
 
@@ -288,7 +303,7 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             universityCode: codeCheck.value,
-            fullName: requiresProfileFields ? fullName.trim() : undefined,
+            fullName: requiresProfileFields ? fullName.trim().replace(/\s+/g, ' ') : undefined,
             groupId: requiresProfileFields ? Number(groupId) : undefined,
             sectionId: requiresProfileFields ? Number(sectionId) : undefined,
             recoveryCode: requiresResetCode ? recoveryCode : undefined,
@@ -327,17 +342,18 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           if (typeof data.attemptsRemaining === 'number') {
             setAttemptsRemaining(data.attemptsRemaining);
           }
-          if (data.code === 'DEVICE_LIMIT_REACHED') {
-            push({ tone: 'error', title: 'تم بلوغ الحد الأقصى للأجهزة', text: data.message });
-          }
-          setError(data.message ?? 'تعذّر إنشاء كلمة السر.');
+          const errMsg = data.message ?? 'تعذّر إتمام التسجيل وحفظ كلمة السر.';
+          setError(errMsg);
+          push({ tone: 'error', title: 'تعذّر إنشاء الحساب', text: errMsg });
           return;
         }
 
         push({ tone: 'success', title: 'تم حفظ كلمة السر وتسجيل الدخول' });
         onAuthenticated({ profile: data.profile, schedule: data.schedule ?? [] });
       } catch {
-        setError('تعذّر الاتصال بالخادم. حاول مرة أخرى.');
+        const netMsg = 'تعذّر الاتصال بالخادم. حاول مرة أخرى.';
+        setError(netMsg);
+        push({ tone: 'error', title: 'خطأ في الاتصال', text: netMsg });
       } finally {
         setBusy(false);
       }
@@ -395,7 +411,9 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
         if (typeof data.attemptsRemaining === 'number') {
           setAttemptsRemaining(data.attemptsRemaining);
         }
-        setError(data.message ?? 'كلمة السر غير صحيحة.');
+        const errMsg = data.message ?? 'كلمة السر غير صحيحة.';
+        setError(errMsg);
+        push({ tone: 'error', title: 'تعذّر تسجيل الدخول', text: errMsg });
         setPassword('');
         return;
       }
@@ -403,7 +421,9 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
       push({ tone: 'success', title: 'تم تسجيل الدخول بنجاح' });
       onAuthenticated({ profile: data.profile, schedule: data.schedule ?? [] });
     } catch {
-      setError('تعذّر الاتصال بالخادم. حاول مرة أخرى.');
+      const netMsg = 'تعذّر الاتصال بالخادم. حاول مرة أخرى.';
+      setError(netMsg);
+      push({ tone: 'error', title: 'خطأ في الاتصال', text: netMsg });
     } finally {
       setBusy(false);
     }
@@ -538,17 +558,28 @@ export default function StudentAuthPanel({ catalog, initialAlert = null, onAuthe
           {mode === 'setup' && requiresProfileFields ? (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <Field label="الاسم بالكامل" hint="كما هو مسجل في الكشوف الرسمية.">
+                <Field label="الاسم بالكامل">
                   <input
                     className="input"
+                    dir="auto"
                     value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    autoComplete="name"
-                    placeholder="الاسم الثلاثي أو الرباعي"
+                    onChange={(e) => {
+                      const next = e.target.value;
+                      setError(null);
+                      setFullName(next);
+                      setNameWarning(detectDisallowedNameReason(next));
+                    }}
+                    autoComplete="off"
+                    placeholder=""
                     maxLength={120}
                     required
                   />
                 </Field>
+                {nameWarning ? (
+                  <p className="mt-1 text-xs font-medium" style={{ color: 'var(--warn)' }} role="status">
+                    {nameWarning}
+                  </p>
+                ) : null}
               </div>
 
               <Field label="المجموعة">
