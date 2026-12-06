@@ -2,7 +2,13 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 
 export function getServiceRoleKey(): string {
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SECRET_KEY;
+  const raw = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SECRET_KEY;
+  const trimmed = raw?.trim() ?? '';
+  const key =
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'")))
+      ? trimmed.slice(1, -1).trim()
+      : trimmed;
   if (!key) throw new Error('Missing environment variable: SUPABASE_SERVICE_ROLE_KEY');
   return key;
 }
