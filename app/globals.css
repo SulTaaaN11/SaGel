@@ -389,6 +389,88 @@ select.input {
   color: var(--muted-ink);
 }
 
+/* ---------- مؤشر قوة كلمة السر وبوابة الطلاب ---------- */
+.pw-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.65rem 0.8rem;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgb(11 17 32 / 0.55);
+}
+.pw-meter-bars {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+.pw-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgb(51 71 107 / 0.55);
+  transition: background-color 180ms var(--ease);
+}
+.pw-bar[data-active='true'][data-tone='red'] {
+  background: #f87171;
+}
+.pw-bar[data-active='true'][data-tone='yellow'] {
+  background: #fbbf24;
+}
+.pw-bar[data-active='true'][data-tone='green'] {
+  background: #34d399;
+}
+.pw-meter-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.78rem;
+}
+.pw-meter-label {
+  font-weight: 600;
+}
+.pw-meter-label[data-tone='empty'] {
+  color: var(--muted-ink);
+}
+.pw-meter-label[data-tone='red'] {
+  color: #fca5a5;
+}
+.pw-meter-label[data-tone='yellow'] {
+  color: #fde68a;
+}
+.pw-meter-label[data-tone='green'] {
+  color: #6ee7b7;
+}
+.auth-status-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 12px;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  border: 1px solid var(--line);
+  background: rgb(15 23 42 / 0.72);
+  color: var(--text);
+}
+.auth-status-banner[data-tone='info'] {
+  border-color: rgb(96 165 250 / 0.38);
+  background: rgb(37 99 235 / 0.12);
+}
+.auth-status-banner[data-tone='ok'] {
+  border-color: rgb(52 211 153 / 0.35);
+  background: rgb(16 185 129 / 0.1);
+}
+.auth-status-banner[data-tone='warn'] {
+  border-color: rgb(251 191 36 / 0.4);
+  background: rgb(245 158 11 / 0.1);
+}
+.auth-status-banner svg {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+
 /* ---------- البحث الذكي الفوري ---------- */
 .search-wrap {
   position: relative;

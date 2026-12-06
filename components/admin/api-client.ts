@@ -14,6 +14,9 @@ export type AdminStudentItem = {
   is_active: boolean;
   access_role: StudentAccessRole;
   enrollments_count: number;
+  has_password?: boolean;
+  password_updated_at?: string | null;
+  session_version?: number;
 };
 
 export type AdminAuditItem = {
@@ -35,6 +38,7 @@ export type MigrationSupportState = {
   groupActivationColumn: boolean;
   sectionActivationColumn: boolean;
   studentAccessColumns: boolean;
+  studentCredentialsTable?: boolean;
 };
 
 export type AdminDiffRow = {

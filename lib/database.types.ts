@@ -75,6 +75,17 @@ export type AdminAuditLogRow = {
   client_hash: string | null;
   created_at: string;
 };
+export type StudentCredentialRow = {
+  student_id: string;
+  university_code: string;
+  password_hash: string | null;
+  session_version: number;
+  failed_attempts: number;
+  first_failed_at: string | null;
+  locked_until: string | null;
+  password_updated_at: string | null;
+  updated_at: string;
+};
 
 // ---------- نتائج الدوال (RETURNS TABLE) ----------
 export type SuggestedSlotRow = {
@@ -193,6 +204,20 @@ export type Database = {
           actor_label?: string;
           client_hash?: string | null;
           created_at?: string;
+        }
+      >;
+      student_credentials: Table<
+        StudentCredentialRow,
+        {
+          student_id: string;
+          university_code: string;
+          password_hash?: string | null;
+          session_version?: number;
+          failed_attempts?: number;
+          first_failed_at?: string | null;
+          locked_until?: string | null;
+          password_updated_at?: string | null;
+          updated_at?: string;
         }
       >;
     };

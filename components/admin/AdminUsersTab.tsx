@@ -2,11 +2,20 @@
 
 import { useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
-import { IconSearch, IconShield } from '@/components/Icons';
+import { IconEye, IconEyeOff, IconLock, IconSearch, IconShield } from '@/components/Icons';
+import PasswordStrengthMeter from '@/components/scheduler/PasswordStrengthMeter';
 import { EmptyState, Field, Modal } from '@/components/ui';
 import type { StudentAccessRole } from '@/lib/database.types';
 import { matchesMultiFieldQuery } from '@/lib/search';
 import type { Catalog } from '@/lib/services';
+import {
+  detectDisallowedCodeReason,
+  detectDisallowedPasswordReason,
+  STUDENT_CODE_LENGTH,
+  STUDENT_PASSWORD_LENGTH,
+  validateStudentCode,
+  validateStudentPassword,
+} from '@/lib/student-validation';
 import type { PreviewConfirmState } from './PreviewConfirmModal';
 import { ACCESS_ROLE_LABEL, adminFetch, formatArabicTimestamp } from './api-client';
 import type { AdminDiffRow, AdminStudentItem, MigrationSupportState } from './api-client';
@@ -36,12 +45,21 @@ export default function AdminUsersTab({
 }: Props) {
   const [studentQuery, setStudentQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | StudentAccessRole>('all');
+
   const [editing, setEditing] = useState<AdminStudentItem | null>(null);
   const [fullName, setFullName] = useState('');
   const [groupId, setGroupId] = useState('');
   const [sectionId, setSectionId] = useState('');
   const [accessRole, setAccessRole] = useState<StudentAccessRole>('student');
   const [isActive, setIsActive] = useState(true);
+
+  const [quickCodeInput, setQuickCodeInput] = useState('');
+  const [quickCodeNotice, setQuickCodeNotice] = useState<string | null>(null);
+  const [passwordTarget, setPasswordTarget] = useState<AdminStudentItem | null>(null);
+  const [passwordMode, setPasswordMode] = useState<'reset' | 'set'>('reset');
+  const [tempPassword, setTempPassword] = useState('');
+  const [tempPasswordWarning, setTempPasswordWarning] = useState<string | null>(null);
+  const [showTempPassword, setShowTempPassword] = useState(false);
 
   const groupMap = useMemo(() => new Map(catalog.groups.map((g) => [g.id, g.name])), [catalog.groups]);
   const sectionMap = useMemo(() => new Map(catalog.sections.map((s) => [s.id, s.number])), [catalog.sections]);
@@ -66,6 +84,116 @@ export default function AdminUsersTab({
     setSectionId(String(st.section_id));
     setAccessRole(st.access_role);
     setIsActive(st.is_active);
+  }
+
+  function openPasswordModal(st: AdminStudentItem) {
+    setPasswordTarget(st);
+    setPasswordMode('reset');
+    setTempPassword('');
+    setTempPasswordWarning(null);
+    setShowTempPassword(false);
+  }
+
+  async function handleQuickCodeLookup(e: FormEvent) {
+    e.preventDefault();
+    const check = validateStudentCode(quickCodeInput);
+    if (!check.ok) {
+      setQuickCodeNotice(check.message);
+      return;
+    }
+    setQuickCodeNotice(null);
+
+    const localMatch = students.find((s) => s.university_code === check.value);
+    if (localMatch) {
+      openPasswordModal(localMatch);
+      return;
+    }
+
+    setBusy(true);
+    const res = await adminFetch<AdminStudentItem[]>(`/api/admin/users?code=${check.value}`, {}, onUnauthorized);
+    setBusy(false);
+    if (!res.ok) {
+      notify('error', 'تعذّر البحث عن الكود', res.message);
+      return;
+    }
+    const found = Array.isArray(res.data) ? res.data[0] : undefined;
+    if (!found) {
+      setQuickCodeNotice(`لا يوجد طالب مسجل حالياً بالكود ${check.value}.`);
+      return;
+    }
+    openPasswordModal(found);
+  }
+
+  function submitPasswordAction(e: FormEvent) {
+    e.preventDefault();
+    if (!passwordTarget) return;
+
+    if (passwordMode === 'set') {
+      const check = validateStudentPassword(tempPassword);
+      if (!check.ok) {
+        setTempPasswordWarning(check.message);
+        return;
+      }
+    }
+
+    const warnings: string[] = [
+      'سيتم زيادة session_version وإبطال جميع جلسات الدخول القديمة المفتوحة لهذا الطالب فوراً.',
+    ];
+    if (support && !support.studentCredentialsTable) {
+      warnings.unshift('يتطلب الحفظ الفعلي تشغيل ملف migration-003-student-auth.sql في Supabase أولاً.');
+    }
+
+    const prevStatus = passwordTarget.has_password ? 'كلمة سر مفعّلة' : 'غير مفعّلة / مصفرّة';
+    const nextStatus =
+      passwordMode === 'reset'
+        ? 'مصفرّة (سيُنشئ الطالب كلمة سر جديدة عند دخوله القادم)'
+        : 'كلمة سر مؤقتة جديدة (مشفّرة بـ scrypt)';
+
+    const currentTarget = passwordTarget;
+    const chosenMode = passwordMode;
+    const chosenPassword = tempPassword;
+
+    onRequestPreview({
+      title: chosenMode === 'reset' ? 'معاينة تصفير كلمة سر الطالب' : 'معاينة تعيين كلمة سر مؤقتة للطالب',
+      subtitle: `${currentTarget.full_name} (${currentTarget.university_code})`,
+      warnings,
+      diffs: [
+        { label: 'حالة كلمة السر', before: prevStatus, after: nextStatus },
+        {
+          label: 'إصدار الجلسة (session_version)',
+          before: `v${currentTarget.session_version ?? 1}`,
+          after: `v${(currentTarget.session_version ?? 1) + 1} (إبطال فوري للجلسات القديمة)`,
+        },
+      ],
+      confirmLabel: chosenMode === 'reset' ? 'اعتماد التصفير وإبطال الجلسات' : 'اعتماد التعيين وإبطال الجلسات',
+      danger: chosenMode === 'reset',
+      onConfirm: async () => {
+        setBusy(true);
+        const res = await adminFetch(
+          `/api/admin/users/${currentTarget.id}/password`,
+          {
+            method: 'POST',
+            body: JSON.stringify(
+              chosenMode === 'reset' ? { mode: 'reset' } : { mode: 'set', password: chosenPassword },
+            ),
+          },
+          onUnauthorized,
+        );
+        setBusy(false);
+        if (!res.ok) {
+          notify('error', 'تعذّر تحديث كلمة السر', res.message);
+          return;
+        }
+        setPasswordTarget(null);
+        setTempPassword('');
+        setQuickCodeInput('');
+        notify(
+          'success',
+          chosenMode === 'reset' ? 'تم تصفير كلمة السر وإبطال الجلسات' : 'تم تعيين كلمة السر الجديدة وإبطال الجلسات',
+        );
+        await onRefresh();
+      },
+    });
   }
 
   function submitEdit(e: FormEvent) {
@@ -158,10 +286,53 @@ export default function AdminUsersTab({
         <div>
           <p className="font-semibold text-slate-100">نطاق إدارة المستخدمين والصلاحيات</p>
           <p className="mt-0.5 text-slate-400">
-            هذه اللوحة مخصّصة لمراجعة الطلاب المسجلين، تعديل المجموعة/السكشن أو الصلاحيات دون أي عرض أو تعديل لحساب وكلمة مرور الأدمن المحمية على الخادم.
+            هذه اللوحة مخصّصة لمراجعة الطلاب المسجلين، تعديل المجموعة/السكشن أو الصلاحيات، وتصفير/تعيين كلمات السر المنسية مع إبطال الجلسات القديمة تلقائياً دون عرض أو استرجاع كلمة السر المشفّرة أو لمس حساب الأدمن.
           </p>
         </div>
       </div>
+
+      {/* أداة الوصول السريع لإدارة كلمة سر كود محدد (9 أرقام) */}
+      <section className="rounded-xl border border-slate-700/60 bg-slate-900/50 p-3.5" aria-label="إدارة كلمة سر طالب بالكود">
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <IconLock className="h-4 w-4 text-sky-400" />
+            <h3 className="text-sm font-bold text-slate-100">تصفير أو تعيين كلمة سر طالب بكود التسجيل (9 أرقام)</h3>
+          </div>
+          {support && !support.studentCredentialsTable ? (
+            <span className="badge" data-status="closed">
+              بانتظار migration-003
+            </span>
+          ) : null}
+        </div>
+        <form onSubmit={handleQuickCodeLookup} className="flex flex-wrap items-end gap-2">
+          <div className="min-w-[210px] flex-1">
+            <input
+              type="text"
+              className="input tabular-nums text-sm"
+              dir="ltr"
+              inputMode="numeric"
+              placeholder="أدخل كود الطالب (9 أرقام إنجليزية)..."
+              value={quickCodeInput}
+              onChange={(e) => {
+                const raw = e.target.value;
+                const disallowed = detectDisallowedCodeReason(raw);
+                setQuickCodeInput(raw.replace(/[^0-9]/g, '').slice(0, STUDENT_CODE_LENGTH));
+                setQuickCodeNotice(disallowed);
+              }}
+              maxLength={STUDENT_CODE_LENGTH}
+              aria-label="كود الطالب لإدارة كلمة السر"
+            />
+          </div>
+          <button type="submit" className="btn btn-accent text-xs" disabled={busy || quickCodeInput.length !== STUDENT_CODE_LENGTH}>
+            فتح إدارة كلمة السر
+          </button>
+        </form>
+        {quickCodeNotice ? (
+          <p className="mt-2 text-xs font-medium" style={{ color: 'var(--warn)' }} role="status">
+            {quickCodeNotice}
+          </p>
+        ) : null}
+      </section>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="search-input-box min-w-[240px] flex-1">
@@ -202,8 +373,8 @@ export default function AdminUsersTab({
                 <th>الكود الجامعي</th>
                 <th>المجموعة والسكشن</th>
                 <th>التسجيلات</th>
+                <th>كلمة السر والجلسة</th>
                 <th>الصلاحية والحالة</th>
-                <th>تاريخ التسجيل</th>
                 <th>إجراء</th>
               </tr>
             </thead>
@@ -219,6 +390,17 @@ export default function AdminUsersTab({
                   </td>
                   <td className="tabular-nums">{st.enrollments_count}</td>
                   <td>
+                    <div className="flex flex-col gap-1">
+                      <span className="badge w-fit" data-status={st.has_password ? 'available' : 'closed'}>
+                        {st.has_password ? 'مفعّلة (مشفّرة)' : 'مصفرّة / غير مفعّلة'}
+                      </span>
+                      <span className="text-[11px] text-slate-400 tabular-nums">
+                        إصدار الجلسة: v{st.session_version ?? 1}
+                        {st.password_updated_at ? ` · ${formatArabicTimestamp(st.password_updated_at)}` : ''}
+                      </span>
+                    </div>
+                  </td>
+                  <td>
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="kind-pill" data-kind={st.access_role === 'delegate' ? 'lecture' : 'section'}>
                         {ACCESS_ROLE_LABEL[st.access_role]}
@@ -228,11 +410,15 @@ export default function AdminUsersTab({
                       </span>
                     </div>
                   </td>
-                  <td className="text-xs text-slate-400 tabular-nums">{formatArabicTimestamp(st.created_at)}</td>
                   <td>
-                    <button type="button" className="btn btn-ghost px-2.5 py-1 text-xs" onClick={() => openEdit(st)}>
-                      إدارة
-                    </button>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button type="button" className="btn btn-ghost px-2.5 py-1 text-xs" onClick={() => openPasswordModal(st)}>
+                        كلمة السر
+                      </button>
+                      <button type="button" className="btn btn-ghost px-2.5 py-1 text-xs" onClick={() => openEdit(st)}>
+                        إدارة
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -240,6 +426,106 @@ export default function AdminUsersTab({
           </table>
         </div>
       )}
+
+      {/* نافذة تصفير أو تعيين كلمة السر مع إبطال الجلسات القديمة */}
+      <Modal
+        open={passwordTarget !== null}
+        onClose={() => setPasswordTarget(null)}
+        title={passwordTarget ? `كلمة السر — ${passwordTarget.full_name}` : 'إدارة كلمة السر'}
+        busy={busy}
+      >
+        {passwordTarget ? (
+          <form onSubmit={submitPasswordAction} className="flex flex-col gap-4">
+            <div className="rounded-xl border border-slate-700/60 bg-slate-900/60 p-3 text-xs text-slate-300">
+              <p className="tabular-nums">
+                الكود الجامعي: <strong className="text-slate-100">{passwordTarget.university_code}</strong> · إصدار الجلسة الحالي:{' '}
+                <strong className="text-sky-300">v{passwordTarget.session_version ?? 1}</strong>
+              </p>
+              <p className="mt-1 text-slate-400">
+                تُحفظ كلمات السر بتشفير أحادي الاتجاه (scrypt) ولا يمكن استرجاعها؛ أي تصفير أو تعيين جديد يبطل الجلسات القديمة تلقائياً.
+              </p>
+            </div>
+
+            <div className="seg w-full" role="group" aria-label="وضع إدارة كلمة السر">
+              <button
+                type="button"
+                className="flex-1"
+                aria-pressed={passwordMode === 'reset'}
+                onClick={() => setPasswordMode('reset')}
+              >
+                تصفير كلمة السر
+              </button>
+              <button
+                type="button"
+                className="flex-1"
+                aria-pressed={passwordMode === 'set'}
+                onClick={() => setPasswordMode('set')}
+              >
+                تعيين كلمة سر مؤقتة
+              </button>
+            </div>
+
+            {passwordMode === 'reset' ? (
+              <p className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200">
+                سيتم مسح كلمة السر المشفّرة الحالية وإلغاء كل الجلسات المفتوحة؛ وعند دخول الطالب القادم بكوده سيظهر له نموذج إنشاء كلمة سر جديدة تلقائياً.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                <Field
+                  label="كلمة السر المؤقتة الجديدة"
+                  hint={`8 خانات إنجليزية بالضبط — ${tempPassword.length}/${STUDENT_PASSWORD_LENGTH}`}
+                >
+                  <div className="relative" dir="ltr">
+                    <input
+                      className="input tabular-nums pe-12"
+                      dir="ltr"
+                      type={showTempPassword ? 'text' : 'password'}
+                      value={tempPassword}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const disallowed = detectDisallowedPasswordReason(raw);
+                        const stripped = raw.replace(/[^\x21-\x7E]/g, '').slice(0, 12);
+                        setTempPassword(stripped);
+                        setTempPasswordWarning(
+                          disallowed ??
+                            (stripped.length > STUDENT_PASSWORD_LENGTH ? 'كلمة السر يجب أن تكون 8 خانات بالضبط.' : null),
+                        );
+                      }}
+                      placeholder="Temp1234"
+                      maxLength={12}
+                      data-autofocus
+                    />
+                    <button
+                      type="button"
+                      className="password-eye-btn"
+                      onClick={() => setShowTempPassword((v) => !v)}
+                      aria-pressed={showTempPassword}
+                      aria-label={showTempPassword ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
+                    >
+                      {showTempPassword ? <IconEyeOff /> : <IconEye />}
+                    </button>
+                  </div>
+                </Field>
+                <PasswordStrengthMeter password={tempPassword} />
+                {tempPasswordWarning ? (
+                  <p className="text-xs font-medium" style={{ color: 'var(--warn)' }} role="status">
+                    {tempPasswordWarning}
+                  </p>
+                ) : null}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-ghost" onClick={() => setPasswordTarget(null)} disabled={busy}>
+                إلغاء
+              </button>
+              <button type="submit" className={passwordMode === 'reset' ? 'btn btn-danger' : 'btn btn-accent'} disabled={busy}>
+                {passwordMode === 'reset' ? 'معاينة التصفير' : 'معاينة التعيين'}
+              </button>
+            </div>
+          </form>
+        ) : null}
+      </Modal>
 
       <Modal open={editing !== null} onClose={() => setEditing(null)} title="إدارة بيانات وصلاحية الطالب" busy={busy}>
         {editing ? (

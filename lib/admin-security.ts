@@ -328,6 +328,7 @@ export async function inspectMigrationSupport(): Promise<{
   groupActivationColumn: boolean;
   sectionActivationColumn: boolean;
   studentAccessColumns: boolean;
+  studentCredentialsTable: boolean;
 }> {
   const db = getAdminClient();
 
@@ -340,14 +341,21 @@ export async function inspectMigrationSupport(): Promise<{
     }
   };
 
-  const [loginAttemptsTable, auditLogsTable, groupActivationColumn, sectionActivationColumn, studentAccessColumns] =
-    await Promise.all([
-      check(() => db.from('admin_login_attempts').select('client_key').limit(1)),
-      check(() => db.from('admin_audit_logs').select('id').limit(1)),
-      check(() => db.from('groups').select('is_active').limit(1)),
-      check(() => db.from('sections').select('is_active').limit(1)),
-      check(() => db.from('students').select('is_active, access_role').limit(1)),
-    ]);
+  const [
+    loginAttemptsTable,
+    auditLogsTable,
+    groupActivationColumn,
+    sectionActivationColumn,
+    studentAccessColumns,
+    studentCredentialsTable,
+  ] = await Promise.all([
+    check(() => db.from('admin_login_attempts').select('client_key').limit(1)),
+    check(() => db.from('admin_audit_logs').select('id').limit(1)),
+    check(() => db.from('groups').select('is_active').limit(1)),
+    check(() => db.from('sections').select('is_active').limit(1)),
+    check(() => db.from('students').select('is_active, access_role').limit(1)),
+    check(() => db.from('student_credentials').select('student_id').limit(1)),
+  ]);
 
   return {
     loginAttemptsTable,
@@ -355,5 +363,6 @@ export async function inspectMigrationSupport(): Promise<{
     groupActivationColumn,
     sectionActivationColumn,
     studentAccessColumns,
+    studentCredentialsTable,
   };
 }

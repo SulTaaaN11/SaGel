@@ -1,0 +1,600 @@
+'use client';
+
+import { useEffect, useId, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { IconAcademicMark, IconAlert, IconCheck, IconEye, IconEyeOff, IconLock } from '@/components/Icons';
+import { useToast } from '@/components/ToastProvider';
+import { Field, Spinner } from '@/components/ui';
+import type { MyScheduleRow, StudentRow } from '@/lib/database.types';
+import type { Catalog } from '@/lib/services';
+import {
+  detectDisallowedCodeReason,
+  detectDisallowedPasswordReason,
+  STUDENT_CODE_LENGTH,
+  STUDENT_PASSWORD_LENGTH,
+  validateStudentCode,
+  validateStudentPassword,
+} from '@/lib/student-validation';
+import PasswordStrengthMeter from './PasswordStrengthMeter';
+
+type AuthMode = 'idle' | 'checking' | 'setup' | 'login';
+
+type Props = {
+  catalog: Catalog;
+  onAuthenticated: (payload: { profile: StudentRow; schedule: MyScheduleRow[] }) => void;
+};
+
+function formatCooldown(secs: number): string {
+  const safe = Math.max(0, Math.floor(secs));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export default function StudentAuthPanel({ catalog, onAuthenticated }: Props) {
+  const { push } = useToast();
+  const strengthId = useId();
+  const checkedCodeRef = useRef<string>('');
+
+  const [code, setCode] = useState('');
+  const [codeWarning, setCodeWarning] = useState<string | null>(null);
+  const [mode, setMode] = useState<AuthMode>('idle');
+  const [requiresProfileFields, setRequiresProfileFields] = useState(true);
+  const [resetByAdmin, setResetByAdmin] = useState(false);
+
+  const [fullName, setFullName] = useState('');
+  const [groupId, setGroupId] = useState('');
+  const [sectionId, setSectionId] = useState('');
+
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [confirmTouched, setConfirmTouched] = useState(false);
+  const [passwordWarning, setPasswordWarning] = useState<string | null>(null);
+  const [showPass, setShowPass] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [attemptsRemaining, setAttemptsRemaining] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const sections = catalog.sections.filter((s) => String(s.group_id) === groupId);
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [cooldownSeconds]);
+
+  async function inspectCode(targetCode: string) {
+    checkedCodeRef.current = targetCode;
+    setMode('checking');
+    setError(null);
+    setCooldownSeconds(0);
+    setAttemptsRemaining(null);
+
+    try {
+      const res = await fetch('/api/student/auth/check-code', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ universityCode: targetCode }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        mode?: 'setup' | 'login';
+        requiresProfileFields?: boolean;
+        resetByAdmin?: boolean;
+        locked?: boolean;
+        remainingSeconds?: number;
+        attemptsRemaining?: number;
+        message?: string;
+      };
+
+      if (checkedCodeRef.current !== targetCode) return;
+
+      if (!res.ok || !data.ok) {
+        setMode('idle');
+        setError(data.message ?? 'تعذّر التحقق من الكود الجامعي.');
+        return;
+      }
+
+      if (data.mode === 'login') {
+        setMode('login');
+        setRequiresProfileFields(false);
+        setResetByAdmin(false);
+        setCooldownSeconds(data.locked && typeof data.remainingSeconds === 'number' ? data.remainingSeconds : 0);
+        setAttemptsRemaining(typeof data.attemptsRemaining === 'number' ? data.attemptsRemaining : null);
+      } else {
+        setMode('setup');
+        setRequiresProfileFields(data.requiresProfileFields !== false);
+        setResetByAdmin(Boolean(data.resetByAdmin));
+      }
+      setPassword('');
+      setConfirmPassword('');
+      setConfirmTouched(false);
+      setPasswordWarning(null);
+    } catch {
+      if (checkedCodeRef.current === targetCode) {
+        setMode('idle');
+        setError('تعذّر الاتصال بالخادم للتحقق من الكود.');
+      }
+    }
+  }
+
+  function handleCodeChange(raw: string) {
+    setError(null);
+    const disallowed = detectDisallowedCodeReason(raw);
+    const sanitized = raw.replace(/[^0-9]/g, '').slice(0, 12);
+
+    if (disallowed) {
+      setCodeWarning(disallowed);
+    } else if (sanitized.length > STUDENT_CODE_LENGTH) {
+      setCodeWarning('تجاوزت 9 أرقام — الكود الجامعي يتكون من 9 أرقام إنجليزية بالضبط.');
+    } else {
+      setCodeWarning(null);
+    }
+
+    setCode(sanitized);
+
+    if (sanitized.length !== STUDENT_CODE_LENGTH) {
+      checkedCodeRef.current = '';
+      setMode('idle');
+      setPassword('');
+      setConfirmPassword('');
+      setConfirmTouched(false);
+      setCooldownSeconds(0);
+      setAttemptsRemaining(null);
+      return;
+    }
+
+    if (checkedCodeRef.current !== sanitized) {
+      void inspectCode(sanitized);
+    }
+  }
+
+  function handlePasswordInput(raw: string, setter: (v: string) => void) {
+    setError(null);
+    const disallowed = detectDisallowedPasswordReason(raw);
+    const stripped = raw.replace(/[^\x21-\x7E]/g, '').slice(0, 12);
+
+    if (disallowed) {
+      setPasswordWarning(disallowed);
+    } else if (stripped.length > STUDENT_PASSWORD_LENGTH) {
+      setPasswordWarning('كلمة السر يجب أن تكون 8 خانات بالضبط.');
+    } else {
+      setPasswordWarning(null);
+    }
+    setter(stripped);
+  }
+
+  const passCheck = validateStudentPassword(password);
+  const showMismatchNotice =
+    mode === 'setup' &&
+    confirmPassword.length > 0 &&
+    (confirmPassword.length >= STUDENT_PASSWORD_LENGTH || confirmTouched) &&
+    confirmPassword !== password;
+
+  const showMatchBadge =
+    mode === 'setup' &&
+    passCheck.ok &&
+    confirmPassword.length === STUDENT_PASSWORD_LENGTH &&
+    confirmPassword === password;
+
+  async function onSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy || mode === 'checking') return;
+
+    const codeCheck = validateStudentCode(code);
+    if (!codeCheck.ok) {
+      setError(codeCheck.message);
+      return;
+    }
+
+    if (mode === 'idle') {
+      await inspectCode(codeCheck.value);
+      return;
+    }
+
+    if (!passCheck.ok) {
+      setError(passCheck.message);
+      return;
+    }
+
+    if (mode === 'setup') {
+      if (requiresProfileFields) {
+        if (fullName.trim().length < 3) {
+          setError('يرجى إدخال الاسم بالكامل (3 أحرف على الأقل).');
+          return;
+        }
+        if (!groupId || !sectionId) {
+          setError('يرجى اختيار المجموعة والسكشن.');
+          return;
+        }
+      }
+      if (confirmPassword !== password) {
+        setConfirmTouched(true);
+        setError('كلمتا السر غير متطابقتين.');
+        return;
+      }
+
+      setBusy(true);
+      setError(null);
+      try {
+        const res = await fetch('/api/student/auth/setup', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            universityCode: codeCheck.value,
+            fullName: requiresProfileFields ? fullName.trim() : undefined,
+            groupId: requiresProfileFields ? Number(groupId) : undefined,
+            sectionId: requiresProfileFields ? Number(sectionId) : undefined,
+            password,
+            confirmPassword,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          code?: string;
+          message?: string;
+          profile?: StudentRow;
+          schedule?: MyScheduleRow[];
+        };
+
+        if (!res.ok || !data.ok || !data.profile) {
+          if (data.code === 'PASSWORD_EXISTS') {
+            setMode('login');
+          }
+          setError(data.message ?? 'تعذّر إنشاء كلمة السر.');
+          return;
+        }
+
+        push({ tone: 'success', title: 'تم حفظ كلمة السر وتسجيل الدخول' });
+        onAuthenticated({ profile: data.profile, schedule: data.schedule ?? [] });
+      } catch {
+        setError('تعذّر الاتصال بالخادم. حاول مرة أخرى.');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    // وضع تسجيل الدخول
+    if (cooldownSeconds > 0) {
+      setError(`الحساب في فترة تهدئة مؤقتة (${formatCooldown(cooldownSeconds)}).`);
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/student/auth/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          universityCode: codeCheck.value,
+          password,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        code?: string;
+        message?: string;
+        remainingSeconds?: number;
+        attemptsRemaining?: number;
+        profile?: StudentRow;
+        schedule?: MyScheduleRow[];
+      };
+
+      if (!res.ok || !data.ok || !data.profile) {
+        if (data.code === 'PASSWORD_SETUP_REQUIRED') {
+          setMode('setup');
+          setRequiresProfileFields(false);
+          setResetByAdmin(true);
+        }
+        if (typeof data.remainingSeconds === 'number' && data.remainingSeconds > 0) {
+          setCooldownSeconds(data.remainingSeconds);
+        }
+        if (typeof data.attemptsRemaining === 'number') {
+          setAttemptsRemaining(data.attemptsRemaining);
+        }
+        setError(data.message ?? 'كلمة السر غير صحيحة.');
+        setPassword('');
+        return;
+      }
+
+      push({ tone: 'success', title: 'تم تسجيل الدخول بنجاح' });
+      onAuthenticated({ profile: data.profile, schedule: data.schedule ?? [] });
+    } catch {
+      setError('تعذّر الاتصال بالخادم. حاول مرة أخرى.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const noGroups = catalog.groups.length === 0;
+
+  return (
+    <section className="panel mx-auto max-w-xl" aria-labelledby="student-auth-title">
+      <div className="mb-5 flex items-start gap-3 border-b pb-4" style={{ borderColor: 'var(--line)' }}>
+        <span className="brand-mark" aria-hidden="true">
+          <IconAcademicMark />
+        </span>
+        <div>
+          <h2 id="student-auth-title" className="panel-title !mb-1">
+            {mode === 'login'
+              ? 'تسجيل دخول الطالب'
+              : mode === 'setup'
+                ? resetByAdmin || !requiresProfileFields
+                  ? 'تعيين كلمة سر جديدة'
+                  : 'تسجيل حساب جديد'
+                : 'بوابة دخول الطلاب'}
+          </h2>
+          <p className="muted text-sm">
+            أدخل كودك الجامعي (9 أرقام إنجليزية) للتحقق التلقائي والدخول الآمن إلى جدولك.
+          </p>
+        </div>
+      </div>
+
+      {noGroups ? (
+        <p className="problem" role="alert">
+          لا توجد مجموعات مضافة في قاعدة البيانات حالياً. يرجى إعداد البيانات المرجعية في Supabase أولاً.
+        </p>
+      ) : (
+        <form onSubmit={onSubmit} className="flex flex-col gap-4" noValidate>
+          <Field
+            label="الكود الجامعي"
+            hint={`9 أرقام إنجليزية فقط (0-9) — المُدخل: ${code.length}/${STUDENT_CODE_LENGTH}`}
+          >
+            <div className="relative" dir="ltr">
+              <input
+                className="input tabular-nums pe-20"
+                dir="ltr"
+                inputMode="numeric"
+                autoComplete="username"
+                placeholder="202600001"
+                value={code}
+                onChange={(e) => handleCodeChange(e.target.value)}
+                maxLength={12}
+                required
+              />
+              {mode === 'checking' ? (
+                <span className="absolute inset-y-0 end-3 flex items-center text-xs text-sky-400">
+                  <Spinner />
+                </span>
+              ) : mode !== 'idle' ? (
+                <button
+                  type="button"
+                  className="absolute inset-y-1.5 end-1.5 rounded-lg border border-slate-700/80 bg-slate-900/90 px-2.5 text-xs text-slate-300 hover:border-sky-400/50 hover:text-white"
+                  onClick={() => handleCodeChange('')}
+                >
+                  تغيير
+                </button>
+              ) : null}
+            </div>
+          </Field>
+
+          {codeWarning ? (
+            <p className="text-xs font-medium" style={{ color: 'var(--warn)' }} role="status">
+              {codeWarning}
+            </p>
+          ) : null}
+
+          {mode === 'login' ? (
+            <div className="auth-status-banner" data-tone="info" role="status">
+              <IconLock className="h-4 w-4 shrink-0 text-sky-400" />
+              <span>هذا الكود مسجل مسبقاً — أدخل كلمة السر المكونة من 8 خانات إنجليزية للدخول.</span>
+            </div>
+          ) : null}
+
+          {mode === 'setup' ? (
+            <div className="auth-status-banner" data-tone={resetByAdmin || !requiresProfileFields ? 'warn' : 'ok'} role="status">
+              <IconCheck className="h-4 w-4 shrink-0" />
+              <span>
+                {resetByAdmin
+                  ? 'تم تصفير كلمة السر من الإدارة — أنشئ كلمة سر جديدة من 8 خانات إنجليزية لفتح حسابك.'
+                  : !requiresProfileFields
+                    ? 'بياناتك الأكاديمية محفوظة مسبقاً — أنشئ كلمة سر من 8 خانات إنجليزية لتأمين حسابك.'
+                    : 'كود جديد — أدخل بياناتك الأكاديمية وأنشئ كلمة سر من 8 خانات إنجليزية.'}
+              </span>
+            </div>
+          ) : null}
+
+          {mode === 'setup' && requiresProfileFields ? (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <Field label="الاسم بالكامل" hint="كما هو مسجل في الكشوف الرسمية.">
+                  <input
+                    className="input"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    autoComplete="name"
+                    placeholder="الاسم الثلاثي أو الرباعي"
+                    maxLength={120}
+                    required
+                  />
+                </Field>
+              </div>
+
+              <Field label="المجموعة">
+                <select
+                  className="input"
+                  value={groupId}
+                  onChange={(e) => {
+                    setGroupId(e.target.value);
+                    setSectionId('');
+                  }}
+                  required
+                >
+                  <option value="">اختر المجموعة</option>
+                  {catalog.groups.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      مجموعة {g.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+
+              <Field
+                label="السكشن"
+                hint={!groupId ? 'اختر المجموعة أولاً.' : sections.length === 0 ? 'لا توجد سكاشن.' : undefined}
+              >
+                <select
+                  className="input tabular-nums"
+                  value={sectionId}
+                  onChange={(e) => setSectionId(e.target.value)}
+                  disabled={!groupId || sections.length === 0}
+                  required
+                >
+                  <option value="">اختر السكشن</option>
+                  {sections.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      سكشن {s.number}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          ) : null}
+
+          {mode === 'login' && cooldownSeconds > 0 ? (
+            <div className="cooldown-banner" role="alert" aria-live="polite">
+              <div className="flex items-start gap-2">
+                <IconAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="text-xs">
+                  <p className="font-bold text-slate-100">تهدئة أمنية مؤقتة</p>
+                  <p className="muted mt-0.5">تم إيقاف المحاولات مؤقتاً بعد تكرار كلمة سر غير صحيحة.</p>
+                </div>
+              </div>
+              <div className="cooldown-clock tabular-nums">
+                <span>المتبقي</span>
+                <strong>{formatCooldown(cooldownSeconds)}</strong>
+              </div>
+            </div>
+          ) : null}
+
+          {mode === 'setup' || mode === 'login' ? (
+            <>
+              <Field
+                label={mode === 'setup' ? 'إنشاء كلمة السر' : 'كلمة السر'}
+                hint={`8 خانات إنجليزية بالضبط (بدون مسافات أو عربي) — ${password.length}/${STUDENT_PASSWORD_LENGTH}`}
+              >
+                <div className="relative" dir="ltr">
+                  <input
+                    className="input tabular-nums pe-12"
+                    dir="ltr"
+                    type={showPass ? 'text' : 'password'}
+                    autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
+                    aria-describedby={mode === 'setup' ? strengthId : undefined}
+                    placeholder="Abcd1234"
+                    value={password}
+                    onChange={(e) => handlePasswordInput(e.target.value, setPassword)}
+                    maxLength={12}
+                    disabled={busy || (mode === 'login' && cooldownSeconds > 0)}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="password-eye-btn"
+                    onClick={() => setShowPass((v) => !v)}
+                    aria-pressed={showPass}
+                    aria-label={showPass ? 'إخفاء كلمة السر' : 'إظهار كلمة السر'}
+                  >
+                    {showPass ? <IconEyeOff /> : <IconEye />}
+                  </button>
+                </div>
+              </Field>
+
+              {passwordWarning ? (
+                <p className="text-xs font-medium" style={{ color: 'var(--warn)' }} role="status">
+                  {passwordWarning}
+                </p>
+              ) : null}
+
+              {mode === 'setup' ? (
+                <>
+                  <PasswordStrengthMeter id={strengthId} password={password} />
+
+                  <Field label="تأكيد كلمة السر">
+                    <div className="relative" dir="ltr">
+                      <input
+                        className="input tabular-nums pe-12"
+                        dir="ltr"
+                        type={showConfirm ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        placeholder="••••••••"
+                        value={confirmPassword}
+                        onChange={(e) => handlePasswordInput(e.target.value, setConfirmPassword)}
+                        onBlur={() => setConfirmTouched(true)}
+                        maxLength={12}
+                        disabled={busy}
+                        required
+                      />
+                      <button
+                        type="button"
+                        className="password-eye-btn"
+                        onClick={() => setShowConfirm((v) => !v)}
+                        aria-pressed={showConfirm}
+                        aria-label={showConfirm ? 'إخفاء تأكيد كلمة السر' : 'إظهار تأكيد كلمة السر'}
+                      >
+                        {showConfirm ? <IconEyeOff /> : <IconEye />}
+                      </button>
+                    </div>
+                  </Field>
+
+                  {showMismatchNotice ? (
+                    <p className="text-xs font-medium" style={{ color: 'var(--full)' }} role="status">
+                      كلمتا السر غير متطابقتين.
+                    </p>
+                  ) : showMatchBadge ? (
+                    <p className="text-xs font-medium" style={{ color: 'var(--ok)' }} role="status">
+                      كلمتا السر متطابقتان.
+                    </p>
+                  ) : null}
+                </>
+              ) : null}
+            </>
+          ) : null}
+
+          {mode === 'login' && attemptsRemaining !== null && attemptsRemaining < 5 && cooldownSeconds === 0 ? (
+            <p className="muted tabular-nums text-xs" role="status">
+              المحاولات المتبقية قبل التهدئة المؤقتة: {attemptsRemaining} من 5
+            </p>
+          ) : null}
+
+          {error ? (
+            <p role="alert" aria-live="polite" className="text-sm font-medium" style={{ color: 'var(--full)' }}>
+              {error}
+            </p>
+          ) : null}
+
+          <button
+            type="submit"
+            className="btn w-full"
+            disabled={busy || mode === 'checking' || (mode === 'login' && cooldownSeconds > 0)}
+          >
+            {busy ? (
+              <Spinner label="جارٍ التنفيذ..." />
+            ) : mode === 'checking' ? (
+              'جارٍ التحقق من الكود...'
+            ) : mode === 'login' ? (
+              'دخول إلى الجدول'
+            ) : mode === 'setup' ? (
+              'حفظ كلمة السر والدخول'
+            ) : (
+              'متابعة'
+            )}
+          </button>
+
+          <p className="field-hint text-center text-xs">
+            تبقى جلستك محفوظة تلقائياً على هذا المتصفح ما لم تسجل الخروج أو تعيّن الإدارة كلمة سر جديدة.
+          </p>
+        </form>
+      )}
+    </section>
+  );
+}

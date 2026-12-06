@@ -1,22 +1,37 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { IconAcademicMark, IconBook, IconCalendar, IconList, IconShare } from '@/components/Icons';
 import { useToast } from '@/components/ToastProvider';
 import { ErrorState, Skeleton } from '@/components/ui';
 import type { MyScheduleRow, StudentRow } from '@/lib/database.types';
-import { getBrowserClient } from '@/lib/supabase/client';
-import { fetchCatalog, getMyProfile, getMySchedule, subscribeToMyEnrollments } from '@/lib/services';
+import { fetchCatalog, getMySchedule, subscribeToMyEnrollments } from '@/lib/services';
 import type { Catalog, DB } from '@/lib/services';
+import { getBrowserClient } from '@/lib/supabase/client';
 import BookingPanel from './BookingPanel';
 import BrowsePanel from './BrowsePanel';
 import RegistrationForm from './RegistrationForm';
 import ScheduleView from './ScheduleView';
+import StudentAuthPanel from './StudentAuthPanel';
 
 type Tab = 'book' | 'mine' | 'browse';
 type Load = { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready' };
+
+type SessionResponse = {
+  ok?: boolean;
+  authenticated?: boolean;
+  revoked?: boolean;
+  profile?: StudentRow | null;
+  schedule?: MyScheduleRow[];
+};
+
+async function fetchStudentSession(): Promise<SessionResponse> {
+  const res = await fetch('/api/student/auth/session', { cache: 'no-store', credentials: 'same-origin' });
+  const data = (await res.json().catch(() => ({}))) as SessionResponse;
+  return data;
+}
 
 export default function SchedulerApp() {
   const { push } = useToast();
@@ -28,7 +43,10 @@ export default function SchedulerApp() {
   const [schedule, setSchedule] = useState<MyScheduleRow[]>([]);
   const [tab, setTab] = useState<Tab>('book');
   const [editing, setEditing] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [attempt, setAttempt] = useState(0);
+
+  const lastSessionCheckRef = useRef<number>(0);
 
   // العميل يُنشأ بعد التحميل في المتصفح فقط
   useEffect(() => {
@@ -39,18 +57,46 @@ export default function SchedulerApp() {
     }
   }, []);
 
+  const handleRevoked = useCallback(
+    async (silent = false) => {
+      setProfile(null);
+      setSchedule([]);
+      setEditing(false);
+      setTab('book');
+      if (db) {
+        await db.auth.signOut().catch(() => undefined);
+      }
+      if (!silent) {
+        push({
+          tone: 'warn',
+          title: 'تم إنهاء الجلسة',
+          text: 'تم تحديث أو تصفير كلمة السر من الإدارة. يرجى إعادة تسجيل الدخول.',
+        });
+      }
+    },
+    [db, push],
+  );
+
   useEffect(() => {
     if (!db) return;
     let cancelled = false;
     setLoad({ status: 'loading' });
     (async () => {
       try {
-        const [cat, prof] = await Promise.all([fetchCatalog(db), getMyProfile(db)]);
-        const sched = prof ? await getMySchedule(db) : [];
+        const [cat, sessionRes] = await Promise.all([fetchCatalog(db), fetchStudentSession()]);
         if (cancelled) return;
         setCatalog(cat);
-        setProfile(prof);
-        setSchedule(sched);
+        lastSessionCheckRef.current = Date.now();
+        if (sessionRes.authenticated && sessionRes.profile) {
+          setProfile(sessionRes.profile);
+          setSchedule(sessionRes.schedule ?? []);
+        } else {
+          setProfile(null);
+          setSchedule([]);
+          if (sessionRes.revoked) {
+            await db.auth.signOut().catch(() => undefined);
+          }
+        }
         setLoad({ status: 'ready' });
       } catch (err) {
         if (!cancelled) setLoad({ status: 'error', message: err instanceof Error ? err.message : 'تعذّر تحميل البيانات.' });
@@ -61,14 +107,55 @@ export default function SchedulerApp() {
     };
   }, [db, attempt]);
 
+  // إعادة التحقق من الجلسة عند العودة للتبويب أو تصفير كلمة السر من الإدارة
+  useEffect(() => {
+    if (!profile) return;
+    const recheck = async () => {
+      const now = Date.now();
+      if (now - lastSessionCheckRef.current < 4000) return;
+      lastSessionCheckRef.current = now;
+      try {
+        const data = await fetchStudentSession();
+        if (!data.authenticated || !data.profile) {
+          await handleRevoked(false);
+        } else {
+          setProfile(data.profile);
+        }
+      } catch {
+        // تجاهل خطأ الشبكة العابر أثناء التركيز
+      }
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void recheck();
+      }
+    };
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [profile, handleRevoked]);
+
   const refreshSchedule = useCallback(async () => {
     if (!db) return;
     try {
-      setSchedule(await getMySchedule(db));
+      const sessionRes = await fetchStudentSession();
+      if (!sessionRes.authenticated || !sessionRes.profile) {
+        await handleRevoked(false);
+        return;
+      }
+      if (Array.isArray(sessionRes.schedule)) {
+        setSchedule(sessionRes.schedule);
+      } else {
+        setSchedule(await getMySchedule(db));
+      }
     } catch (err) {
       push({ tone: 'error', title: 'تعذّر تحديث الجدول', text: err instanceof Error ? err.message : undefined });
     }
-  }, [db, push]);
+  }, [db, push, handleRevoked]);
 
   // تحديث لحظي عند تعديل الجدول من تبويب أو جهاز آخر
   const profileId = profile?.id ?? null;
@@ -79,13 +166,23 @@ export default function SchedulerApp() {
     });
   }, [db, profileId, refreshSchedule]);
 
-  const afterRegister = useCallback(async () => {
-    if (!db) return;
-    const prof = await getMyProfile(db);
-    setProfile(prof);
-    setSchedule(prof ? await getMySchedule(db) : []);
-    setEditing(false);
-  }, [db]);
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await fetch('/api/student/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      if (db) {
+        await db.auth.signOut().catch(() => undefined);
+      }
+      setProfile(null);
+      setSchedule([]);
+      setEditing(false);
+      setTab('book');
+      push({ tone: 'info', title: 'تم تسجيل الخروج بنجاح' });
+    } finally {
+      setLoggingOut(false);
+    }
+  }
 
   const studentLine = useMemo(() => {
     if (!profile || !catalog) return '';
@@ -114,9 +211,14 @@ export default function SchedulerApp() {
               كود {profile.university_code} · {studentLine}
             </p>
           </div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>
-            تعديل البيانات
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>
+              تعديل البيانات
+            </button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => void handleLogout()} disabled={loggingOut}>
+              {loggingOut ? 'جارٍ الخروج...' : 'تسجيل الخروج'}
+            </button>
+          </div>
         </div>
       ) : (
         <Link href="/share" className="btn btn-ghost btn-sm no-print">
@@ -141,14 +243,29 @@ export default function SchedulerApp() {
         <Skeleton className="h-56" />
       </div>
     );
-  } else if (!profile || editing) {
+  } else if (!profile) {
+    body = (
+      <StudentAuthPanel
+        catalog={catalog}
+        onAuthenticated={({ profile: nextProfile, schedule: nextSchedule }) => {
+          lastSessionCheckRef.current = Date.now();
+          setProfile(nextProfile);
+          setSchedule(nextSchedule);
+          setEditing(false);
+        }}
+      />
+    );
+  } else if (editing) {
     body = (
       <RegistrationForm
-        db={db}
         catalog={catalog}
         initial={profile}
-        onDone={afterRegister}
-        onCancel={profile ? () => setEditing(false) : undefined}
+        onDone={(updated) => {
+          setProfile(updated);
+          setEditing(false);
+        }}
+        onRevoked={() => void handleRevoked(true)}
+        onCancel={() => setEditing(false)}
       />
     );
   } else {

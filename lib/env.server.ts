@@ -1,4 +1,5 @@
 import 'server-only';
+import { createHash } from 'node:crypto';
 
 export function getServiceRoleKey(): string {
   const key = process.env.SUPABASE_SERVICE_ROLE_KEY ?? process.env.SUPABASE_SECRET_KEY;
@@ -15,4 +16,19 @@ export function getAdminEnv(): AdminEnv | null {
   const secret = process.env.ADMIN_SESSION_SECRET;
   if (!username || !password || !secret || secret.length < 32) return null;
   return { username, password, secret };
+}
+
+/**
+ * سر توقيع جلسات الطلاب المستمرة: يستخدم STUDENT_SESSION_SECRET (>= 32 حرف)
+ * أو يشتق مفتاحاً معزولاً عبر SHA-256 من ADMIN_SESSION_SECRET حتى لا تتداخل الجلسات.
+ */
+export function getStudentSessionSecret(): string | null {
+  const dedicated = process.env.STUDENT_SESSION_SECRET;
+  if (dedicated && dedicated.length >= 32) return dedicated;
+
+  const fallback = process.env.ADMIN_SESSION_SECRET;
+  if (fallback && fallback.length >= 32) {
+    return createHash('sha256').update(`sagel.student.session.v1:${fallback}`).digest('hex');
+  }
+  return null;
 }
